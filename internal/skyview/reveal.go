@@ -57,6 +57,18 @@ func (s *Sky) Reveal(m find.Match) (Reveal, bool) {
 		dir = s.moonDir
 		s.selected = selection{kind: selMoon}
 		r.Vis = visibility(s.moonApp >= 0)
+	case find.Planet:
+		if m.Index < 0 || m.Index >= int(astro.NumPlanets) {
+			return Reveal{}, false
+		}
+		pl := astro.Planet(m.Index)
+		dir = s.planets[pl].dir
+		s.selected = selection{kind: selPlanet, planet: pl}
+		r.Vis = visibility(s.planets[pl].alt >= 0)
+		if s.planets[pl].alt >= 0 {
+			ml := newMoonlight(s.moonDir, s.moonApp, s.moonPhase, s.sunAlt)
+			r.Hidden = s.planetVisibility(pl, frame(s.sunAlt).starLimit, ml) <= 0.05
+		}
 	case find.Constellation:
 		fig := s.figureFor(m.Index)
 		if fig == nil {

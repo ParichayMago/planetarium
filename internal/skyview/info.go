@@ -19,6 +19,7 @@ const (
 	selStar
 	selSun
 	selMoon
+	selPlanet
 	selConstellation
 )
 
@@ -28,6 +29,7 @@ type selection struct {
 	star   int // index in the Sky's stars, for a star
 	con    int // index in the Sky's constellation names, for a constellation
 	bright int // its brightest designated star, or -1
+	planet astro.Planet
 }
 
 // selectionGap is how far, in pixels, the ring round the selected object
@@ -74,6 +76,9 @@ func (s *Sky) pick(x, y float64, size fyne.Size) selection {
 	}
 	if sx, sy, rad, ok := s.sunOnScreen(&p, 6*zoom); ok && math.Hypot(x-sx, y-sy) <= rad+slack {
 		return selection{kind: selSun}
+	}
+	if pl := s.pickPlanet(&p, x, y, zoom); pl >= 0 {
+		return selection{kind: selPlanet, planet: pl}
 	}
 	// A name written on the sky is what it names, before any star beside it.
 	for _, h := range s.nameHits {
@@ -139,7 +144,7 @@ func distToSegment(px, py, x0, y0, x1, y1 float64) float64 {
 }
 
 // Selected returns the name of what is selected: a proper name or designation
-// for a star, "Sun" or "Moon". It is empty when nothing is.
+// for a star, a planet's name, "Sun" or "Moon". It is empty when nothing is.
 func (s *Sky) Selected() string {
 	if lines := s.Info(); len(lines) > 0 {
 		return lines[0]
@@ -157,6 +162,8 @@ func (s *Sky) Info() []string {
 		return s.sunInfo()
 	case selMoon:
 		return s.moonInfo()
+	case selPlanet:
+		return s.planetInfo(s.selected.planet)
 	case selConstellation:
 		return s.constellationInfo()
 	}
@@ -300,6 +307,8 @@ func (s *Sky) selectedOnScreen(p *projection) (x, y, rad float64, ok bool) {
 	case selMoon:
 		m, ok := s.moonOnScreen(p, moonMinRadius*zoom)
 		return m.x, m.y, m.rad, ok
+	case selPlanet:
+		return s.planetOnScreen(p, s.selected.planet, zoom)
 	}
 	return 0, 0, 0, false
 }

@@ -503,9 +503,9 @@ func main() {
 	})
 
 	// Finding things by name: a star's proper name, Bayer letter or Flamsteed
-	// number, an HR number, a constellation, the Sun or the Moon.
+	// number, an HR number, a constellation, a planet, the Sun or the Moon.
 	searchEntry := widget.NewEntry()
-	searchEntry.SetPlaceHolder("Find a star or constellation: Mizar, 61 Cygni, alpha Lyrae, HR 5054, Lyra, Moon")
+	searchEntry.SetPlaceHolder("Find a star or constellation: Mizar, 61 Cygni, alpha Lyrae, HR 5054, Lyra, Saturn, Moon")
 	doFind := func() {
 		query := strings.TrimSpace(searchEntry.Text)
 		if query == "" {
@@ -513,7 +513,7 @@ func main() {
 		}
 		matches := index.Search(query)
 		if len(matches) == 0 {
-			status.SetText(fmt.Sprintf("Nothing is called %q. Try a star's name, Bayer letter or Flamsteed number with its constellation, an HR number, a constellation, Sun or Moon.", query))
+			status.SetText(fmt.Sprintf("Nothing is called %q. Try a star's name, Bayer letter or Flamsteed number with its constellation, an HR number, a constellation, a planet, Sun or Moon.", query))
 			return
 		}
 		found, ok := sky.Reveal(matches[0])

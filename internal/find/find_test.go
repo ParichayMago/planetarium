@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	"planetarium/internal/astro"
 	"planetarium/internal/catalog"
 )
 
@@ -175,6 +176,19 @@ func TestSearchFindsEveryNamedStarAndConstellation(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s not found by its own name", c.Name)
+		}
+	}
+}
+
+func TestSearchFindsPlanets(t *testing.T) {
+	ix, _, _ := realIndex(t)
+	for q, want := range map[string]astro.Planet{
+		"Saturn": astro.Saturn, " saturn ": astro.Saturn, "mercury": astro.Mercury,
+		"Neptune": astro.Neptune, "mars": astro.Mars, "jup": astro.Jupiter, "ven": astro.Venus,
+	} {
+		ms := ix.Search(q)
+		if len(ms) == 0 || ms[0].Kind != Planet || astro.Planet(ms[0].Index) != want || ms[0].Label != want.String() {
+			t.Errorf("Search(%q) = %+v, want %v first", q, ms, want)
 		}
 	}
 }

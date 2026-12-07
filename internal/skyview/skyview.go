@@ -77,6 +77,8 @@ type Sky struct {
 	moonLit         float64    // fraction of the disc lit
 	moonPhase       float64    // phase angle, degrees: 0 full, 180 new
 	moonWaxing      bool
+
+	planets [astro.NumPlanets]planetState
 }
 
 // New returns a sky for the given stars and place. label names the place and
@@ -138,6 +140,7 @@ func (s *Sky) setTime(t time.Time) {
 	s.moonLit, s.moonPhase, s.moonWaxing = astro.MoonPhase(jd)
 	moonRA, moonDec, _ := astro.MoonEquatorial(jd)
 	s.moonRA, s.moonDec = astro.Topocentric(moonRA, moonDec, moonDist, lst, s.site.Lat)
+	s.setPlanets(jd)
 	s.placeConstellations()
 	s.visible = s.visible[:0]
 	for i, st := range s.stars {
@@ -317,6 +320,7 @@ func (r *renderer) draw(w, h int) image.Image {
 			drawStar(img, x, y, rad, starBrightness(st.mag)*fade)
 		}
 	}
+	s.drawPlanets(img, &p, ml, zoom, pxPerLogical)
 	if x, y, rad, ok := s.sunOnScreen(&p, 6*zoom*pxPerLogical); ok {
 		glow := 0.35 + 0.65*smoothstep(-0.3, 15, s.sunApp)
 		drawSun(img, x, y, rad, glow, above)
@@ -439,30 +443,30 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	facing.TextSize = 13
 	facing.Move(fyne.NewPos(10, size.Height-facing.MinSize().Height-26))
 
-	hint := canvas.NewText("Drag to look around. Scroll to zoom. Click a star, constellation, the Sun or the Moon to identify it.", textCol)
+	hint := canvas.NewText("Drag to look around. Scroll to zoom. Click a star, constellation, planet, the Sun or the Moon to identify it.", textCol)
 	hint.TextSize = 12
 	hint.Move(fyne.NewPos(10, size.Height-hint.MinSize().Height-6))
 
 	card, ring := r.selectionObjects(&p)
 
-	// Star names are placed first and the constellation names work round them.
-	// Both keep off the text already there and the names off the figures' lines.
-	if s.showStarNames || s.showFigures {
-		var segs []pixelSeg
-		if s.showFigures && figureVisibility(s.sunAlt) > 0 {
-			segs = visibleFigureSegments(&p, s.figureLines, size)
-		}
-		taken := append(append([]fyne.CanvasObject(nil), objs...), title, when, sun, moon, facing, hint)
-		taken = append(taken, card...)
-		pl := newPlacer(&p, size, taken, segs)
-		if s.showStarNames {
-			objs = append(objs, r.starNameObjects(&p, pl)...)
-		}
-		if s.showFigures {
-			objs = append(objs, r.figureLabelObjects(&p, pl)...)
-		}
-		s.nameHits = pl.hits
+	// Planet names are placed first, then star names, and the constellation
+	// names work round them. All keep off the text already there and the names
+	// off the figures' lines.
+	var segs []pixelSeg
+	if s.showFigures && figureVisibility(s.sunAlt) > 0 {
+		segs = visibleFigureSegments(&p, s.figureLines, size)
 	}
+	taken := append(append([]fyne.CanvasObject(nil), objs...), title, when, sun, moon, facing, hint)
+	taken = append(taken, card...)
+	pl := newPlacer(&p, size, taken, segs)
+	objs = append(objs, r.planetNameObjects(&p, pl)...)
+	if s.showStarNames {
+		objs = append(objs, r.starNameObjects(&p, pl)...)
+	}
+	if s.showFigures {
+		objs = append(objs, r.figureLabelObjects(&p, pl)...)
+	}
+	s.nameHits = pl.hits
 
 	objs = append(objs, card...)
 	if ring != nil {

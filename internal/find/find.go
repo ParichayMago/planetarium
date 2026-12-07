@@ -1,6 +1,6 @@
 // Package find looks things up by name: stars by proper name, Bayer letter,
 // Flamsteed number, HR or HD number, constellations by name or abbreviation,
-// and the Sun and Moon.
+// the planets, and the Sun and Moon.
 package find
 
 import (
@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"planetarium/internal/astro"
 	"planetarium/internal/catalog"
 )
 
@@ -21,12 +22,13 @@ const (
 	Constellation
 	Sun
 	Moon
+	Planet
 )
 
 // Match is one thing a query can mean.
 type Match struct {
 	Kind  Kind
-	Index int    // into the stars (Star) or constellation names (Constellation) the Index was built from
+	Index int    // into the stars (Star) or constellation names (Constellation) the Index was built from, or the planet's number (Planet)
 	Label string // how to refer to it: "Mizar", "α Lyrae", "Lyra"
 	tier  int    // 0 exact, 1 prefix, 2 contained
 	mag   float64
@@ -190,6 +192,10 @@ func (ix *Index) Search(query string) []Match {
 		}
 	}
 
+	addPlanet := func(p astro.Planet, tier int) {
+		out = append(out, Match{Kind: Planet, Index: int(p), Label: p.String(), tier: tier})
+	}
+
 	switch q {
 	case "sun":
 		out = append(out, Match{Kind: Sun, Label: "Sun"})
@@ -221,6 +227,11 @@ func (ix *Index) Search(query string) []Match {
 		for _, i := range ix.proper {
 			if nameMatches(norm(ix.stars[i].Proper), q, tier) {
 				addStar(i, tier)
+			}
+		}
+		for p := astro.Mercury; p < astro.NumPlanets; p++ {
+			if nameMatches(norm(p.String()), q, tier) {
+				addPlanet(p, tier)
 			}
 		}
 		for i, c := range ix.cons {

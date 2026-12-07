@@ -55,6 +55,12 @@ func (pl *placer) addName(t *canvas.Text, sel selection) {
 	pl.hits = append(pl.hits, textHit{textBox{t.Position(), t.MinSize()}, sel})
 }
 
+// reserve takes the square round a disc of radius rad at (x, y), so that no
+// text is put on it.
+func (pl *placer) reserve(x, y, rad float64) {
+	pl.text = append(pl.text, textBox{fyne.NewPos(float32(x-rad), float32(y-rad)), fyne.NewSize(float32(2*rad), float32(2*rad))})
+}
+
 // add takes the place a text object occupies.
 func (pl *placer) add(t *canvas.Text) {
 	pl.text = append(pl.text, textBox{t.Position(), t.MinSize()})
