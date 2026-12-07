@@ -124,6 +124,16 @@ func newTestSky(t *testing.T) *Sky {
 	if err != nil {
 		t.Fatal(err)
 	}
+	names, err := os.Open("../../data/starnames.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer names.Close()
+	proper, err := catalog.ParseStarNames(names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog.AttachNames(stars, proper)
 	test.NewApp()
 	site := astro.Site{Lat: 54.97, Lon: -2.10}
 	when := time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC)

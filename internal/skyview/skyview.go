@@ -33,8 +33,9 @@ var (
 
 // visibleStar is a star above the horizon at the displayed time.
 type visibleStar struct {
-	dir [3]float64 // unit vector (east, north, up)
-	mag float64
+	dir    [3]float64 // unit vector (east, north, up)
+	mag    float64
+	proper string // proper name, if it has one
 }
 
 // Sky is a widget showing the stars above the horizon for a site and time.
@@ -52,11 +53,12 @@ type Sky struct {
 
 	visible []visibleStar
 
-	figures      []catalog.Figure
-	names        []catalog.ConstellationName
-	showFigures  bool
-	figureLines  [][][3]float64 // figure polylines as directions, including points below the horizon
-	figureLabels []figureLabel  // most prominent first
+	figures       []catalog.Figure
+	names         []catalog.ConstellationName
+	showFigures   bool
+	showStarNames bool
+	figureLines   [][][3]float64 // figure polylines as directions, including points below the horizon
+	figureLabels  []figureLabel  // most prominent first
 
 	sunDir [3]float64 // unit vector to the Sun as it appears, refracted (east, north, up)
 	sunAlt float64    // true altitude of the Sun's centre, degrees
@@ -74,7 +76,7 @@ type Sky struct {
 // New returns a sky for the given stars and place. label names the place and
 // loc is the time zone in which the time is displayed.
 func New(stars []catalog.Star, site astro.Site, label string, loc *time.Location, when time.Time) *Sky {
-	s := &Sky{stars: stars, site: site, label: label, loc: loc, view: DefaultView(), grid: true, showFigures: true}
+	s := &Sky{stars: stars, site: site, label: label, loc: loc, view: DefaultView(), grid: true, showFigures: true, showStarNames: true}
 	s.ExtendBaseWidget(s)
 	s.setTime(when)
 	return s
@@ -140,7 +142,7 @@ func (s *Sky) setTime(t time.Time) {
 		if alt < 0 {
 			continue
 		}
-		s.visible = append(s.visible, visibleStar{dir: direction(alt, az), mag: st.Mag})
+		s.visible = append(s.visible, visibleStar{dir: direction(alt, az), mag: st.Mag, proper: st.Proper})
 	}
 }
 
@@ -294,11 +296,7 @@ func (r *renderer) draw(w, h int) image.Image {
 		if x < -rad-2 || y < -rad-2 || x > float64(w)+rad+2 || y > float64(h)+rad+2 {
 			continue
 		}
-		limit := sunLimit
-		if ml != nil {
-			limit = math.Min(limit, ml.starLimit(st.dir))
-		}
-		if fade := starFadeAt(st.mag, limit); fade > 0 {
+		if fade := s.starVisibility(st.mag, st.dir, sunLimit, ml); fade > 0 {
 			drawStar(img, x, y, rad, starBrightness(st.mag)*fade)
 		}
 	}
@@ -427,9 +425,21 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	hint.TextSize = 12
 	hint.Move(fyne.NewPos(10, size.Height-hint.MinSize().Height-6))
 
-	if s.showFigures {
-		avoid := append(append([]fyne.CanvasObject(nil), objs...), title, when, sun, moon, facing, hint)
-		objs = append(objs, r.figureLabelObjects(&p, avoid)...)
+	// Star names are placed first and the constellation names work round them.
+	// Both keep off the text already there and the names off the figures' lines.
+	if s.showStarNames || s.showFigures {
+		var segs []pixelSeg
+		if s.showFigures && figureVisibility(s.sunAlt) > 0 {
+			segs = visibleFigureSegments(&p, s.figureLines, size)
+		}
+		taken := append(append([]fyne.CanvasObject(nil), objs...), title, when, sun, moon, facing, hint)
+		pl := newPlacer(&p, size, taken, segs)
+		if s.showStarNames {
+			objs = append(objs, r.starNameObjects(&p, pl)...)
+		}
+		if s.showFigures {
+			objs = append(objs, r.figureLabelObjects(&p, pl)...)
+		}
 	}
 
 	// By day the corner captions sit on bright sky, so they get a dark

@@ -172,9 +172,6 @@ func drawFigures(img *image.RGBA, p *projection, lines [][][3]float64, col [3]fl
 	})
 }
 
-// pixelSeg is a visible piece of a figure's line, in pixels.
-type pixelSeg struct{ x0, y0, x1, y1 float64 }
-
 // minShownLength is how much of a figure, in pixels of line, must be in view
 // for it to carry its name.
 const minShownLength = 60
@@ -182,10 +179,9 @@ const minShownLength = 60
 // figureLabelObjects writes the name of every constellation figure of which a
 // good part is in view. A name goes at the figure's own label position when
 // that is clear and otherwise beside the part of the figure that is showing,
-// on sky, inside the window, clear of the figure's lines and of any text
-// already placed (taken from avoid). The more prominent and the more showing
-// a figure is, the earlier it chooses.
-func (r *renderer) figureLabelObjects(p *projection, avoid []fyne.CanvasObject) []fyne.CanvasObject {
+// on sky, off the figures' lines and clear of any text already placed. The more
+// prominent and the more showing a figure is, the earlier it chooses.
+func (r *renderer) figureLabelObjects(p *projection, pl *placer) []fyne.CanvasObject {
 	s := r.sky
 	vis := figureVisibility(s.sunAlt)
 	if vis <= 0 {
@@ -193,27 +189,24 @@ func (r *renderer) figureLabelObjects(p *projection, avoid []fyne.CanvasObject) 
 	}
 	c := lerp3(figureTextCol, white, daylight(s.sunAlt))
 	col := color.NRGBA{R: uint8(c[0]), G: uint8(c[1]), B: uint8(c[2]), A: uint8(0xe0 * vis)}
-	w, h := float64(r.size.Width), float64(r.size.Height)
 
 	type shown struct {
 		label  *figureLabel
 		segs   []pixelSeg
 		length float64
 	}
-	var all []pixelSeg
 	var figs []shown
 	for i := range s.figureLabels {
 		l := &s.figureLabels[i]
 		f := shown{label: l}
 		figureSegments(p, l.lines, func(x0, y0, x1, y1 float64) {
-			if x0, y0, x1, y1, ok := clipLine(x0, y0, x1, y1, 0, 0, w, h); ok {
+			if x0, y0, x1, y1, ok := clipLine(x0, y0, x1, y1, 0, 0, pl.w, pl.h); ok {
 				f.segs = append(f.segs, pixelSeg{x0, y0, x1, y1})
 				f.length += math.Hypot(x1-x0, y1-y0)
 			}
 		})
 		if f.length >= minShownLength {
 			figs = append(figs, f)
-			all = append(all, f.segs...)
 		}
 	}
 	sort.SliceStable(figs, func(i, j int) bool {
@@ -222,51 +215,6 @@ func (r *renderer) figureLabelObjects(p *projection, avoid []fyne.CanvasObject) 
 		}
 		return figs[i].length > figs[j].length
 	})
-
-	type box struct {
-		pos  fyne.Position
-		size fyne.Size
-	}
-	var placed []box
-	for _, o := range avoid {
-		if t, ok := o.(*canvas.Text); ok {
-			placed = append(placed, box{t.Position(), t.MinSize()})
-		}
-	}
-	const pad, edge = 6, 4
-	free := func(x, y float64, ms fyne.Size) bool {
-		right, bottom := x+float64(ms.Width), y+float64(ms.Height)
-		if x < edge || y < edge || right > w-edge || bottom > h-edge {
-			return false
-		}
-		for _, q := range [][2]float64{{x, y}, {right, y}, {x, bottom}, {right, bottom}} {
-			if p.horizonTerm(q[0], q[1]) < 0 {
-				return false
-			}
-		}
-		for _, q := range placed {
-			if x < float64(q.pos.X+q.size.Width)+pad && float64(q.pos.X) < right+pad &&
-				y < float64(q.pos.Y+q.size.Height) && float64(q.pos.Y) < bottom {
-				return false
-			}
-		}
-		return true
-	}
-	// struck counts the figure lines that pass through the text.
-	struck := func(x, y float64, ms fyne.Size) int {
-		right, bottom := x+float64(ms.Width), y+float64(ms.Height)
-		n := 0
-		for _, sg := range all {
-			if (sg.x0 < x && sg.x1 < x) || (sg.x0 > right && sg.x1 > right) ||
-				(sg.y0 < y && sg.y1 < y) || (sg.y0 > bottom && sg.y1 > bottom) {
-				continue
-			}
-			if _, _, _, _, ok := clipLine(sg.x0, sg.y0, sg.x1, sg.y1, x, y, right, bottom); ok {
-				n++
-			}
-		}
-		return n
-	}
 
 	var objs []fyne.CanvasObject
 	for _, f := range figs {
@@ -295,10 +243,10 @@ func (r *renderer) figureLabelObjects(p *projection, avoid []fyne.CanvasObject) 
 			// Lines through the text only add to the cost, so a candidate no
 			// nearer than the best so far can be dropped before counting them.
 			dist := math.Hypot(x+tw/2-wantX, y+th/2-wantY)
-			if dist >= bestCost || !free(x, y, ms) {
+			if dist >= bestCost || !pl.free(x, y, ms) {
 				return
 			}
-			if cost := dist + 40*float64(struck(x, y, ms)); cost < bestCost {
+			if cost := dist + 40*float64(pl.struck(x, y, ms)); cost < bestCost {
 				bestX, bestY, bestCost, found = x, y, cost, true
 			}
 		}
@@ -321,9 +269,8 @@ func (r *renderer) figureLabelObjects(p *projection, avoid []fyne.CanvasObject) 
 		if !found {
 			continue
 		}
-		pos := fyne.NewPos(float32(bestX), float32(bestY))
-		placed = append(placed, box{pos, ms})
-		txt.Move(pos)
+		txt.Move(fyne.NewPos(float32(bestX), float32(bestY)))
+		pl.add(txt)
 		objs = append(objs, txt)
 	}
 	return objs

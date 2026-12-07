@@ -11,11 +11,15 @@ import (
 
 // Star is one catalogue entry with J2000 coordinates.
 type Star struct {
-	HR   int     // Harvard Revised number
-	Name string  // Bayer/Flamsteed designation field; may be empty
-	RA   float64 // right ascension, degrees, J2000
-	Dec  float64 // declination, degrees, J2000
-	Mag  float64 // visual magnitude
+	HR   int    // Harvard Revised number
+	HD   int    // Henry Draper number; 0 if it has none
+	Name string // Bayer/Flamsteed designation field; may be empty
+	// Proper is the star's proper name, such as "Betelgeuse"; empty for most
+	// stars. AttachNames fills it in.
+	Proper string
+	RA     float64 // right ascension, degrees, J2000
+	Dec    float64 // declination, degrees, J2000
+	Mag    float64 // visual magnitude
 }
 
 // Parse reads fixed-width BSC5 records. Entries without a position or
@@ -57,7 +61,8 @@ func Parse(r io.Reader) ([]Star, error) {
 		if perr != nil {
 			return nil, perr
 		}
-		stars = append(stars, Star{HR: hr, Name: field(5, 14), RA: ra, Dec: dec, Mag: mag})
+		hd, _ := strconv.Atoi(field(26, 31))
+		stars = append(stars, Star{HR: hr, HD: hd, Name: field(5, 14), RA: ra, Dec: dec, Mag: mag})
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err

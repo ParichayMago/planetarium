@@ -29,6 +29,9 @@ import (
 //go:embed data/bsc5.dat
 var bsc5 string
 
+//go:embed data/starnames.json
+var starNames string
+
 //go:embed data/constellations.lines.json
 var constellationLines string
 
@@ -77,6 +80,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("reading star catalogue: %v", err)
 	}
+
+	proper, err := catalog.ParseStarNames(strings.NewReader(starNames))
+	if err != nil {
+		log.Fatalf("reading star names: %v", err)
+	}
+	catalog.AttachNames(stars, proper)
 
 	figures, err := catalog.ParseFigures(strings.NewReader(constellationLines))
 	if err != nil {
@@ -378,9 +387,11 @@ func main() {
 	gridCheck.SetChecked(true)
 	figureCheck := widget.NewCheck("Constellations", sky.SetFigures)
 	figureCheck.SetChecked(sky.Figures())
+	starNameCheck := widget.NewCheck("Star names", sky.SetStarNames)
+	starNameCheck.SetChecked(sky.StarNames())
 
 	// Time controls fill one row. The place fields stay hidden until asked
-	// for, and the status line shares a row with the grid and constellation switches, so the sky
+	// for, and the status line shares a row with the grid, constellation and star name switches, so the sky
 	// gets nearly all of the window.
 	placeRow := container.NewGridWithColumns(4,
 		labelled("Name", nameEntry),
@@ -489,7 +500,7 @@ func main() {
 		refreshNight()
 	})
 
-	statusRow := container.NewBorder(nil, nil, container.NewHBox(placeButton, nightButton), container.NewHBox(figureCheck, gridCheck), status)
+	statusRow := container.NewBorder(nil, nil, container.NewHBox(placeButton, nightButton), container.NewHBox(starNameCheck, figureCheck, gridCheck), status)
 	controls := container.NewVBox(placePanel, nightBox, timeRow, statusRow)
 	w.SetContent(container.NewBorder(nil, controls, nil, nil, sky))
 	w.Resize(fyne.NewSize(1100, 900))
