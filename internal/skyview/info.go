@@ -19,12 +19,15 @@ const (
 	selStar
 	selSun
 	selMoon
+	selConstellation
 )
 
 // selection is the object last clicked on.
 type selection struct {
-	kind selKind
-	star int // index in the Sky's stars, for a star
+	kind   selKind
+	star   int // index in the Sky's stars, for a star
+	con    int // index in the Sky's constellation names, for a constellation
+	bright int // its brightest designated star, or -1
 }
 
 // selectionGap is how far, in pixels, the ring round the selected object
@@ -111,6 +114,8 @@ func (s *Sky) Info() []string {
 		return s.sunInfo()
 	case selMoon:
 		return s.moonInfo()
+	case selConstellation:
+		return s.constellationInfo()
 	}
 	return nil
 }

@@ -20,6 +20,7 @@ import (
 	"planetarium/internal/astro"
 	"planetarium/internal/catalog"
 	"planetarium/internal/clock"
+	"planetarium/internal/find"
 	"planetarium/internal/night"
 	"planetarium/internal/place"
 	"planetarium/internal/skyview"
@@ -123,6 +124,7 @@ func main() {
 	site := astro.Site{Lat: here.Lat, Lon: here.Lon}
 	sky := skyview.New(stars, site, placeLabel(here), loc, now)
 	sky.SetConstellations(figures, names)
+	index := find.NewIndex(stars, names)
 
 	// These are only touched on the UI thread. live means the sky follows the
 	// clock. Typing in a time field stops that so the ticker can't overwrite
@@ -500,8 +502,44 @@ func main() {
 		refreshNight()
 	})
 
-	statusRow := container.NewBorder(nil, nil, container.NewHBox(placeButton, nightButton), container.NewHBox(starNameCheck, figureCheck, gridCheck), status)
-	controls := container.NewVBox(placePanel, nightBox, timeRow, statusRow)
+	// Finding things by name: a star's proper name, Bayer letter or Flamsteed
+	// number, an HR number, a constellation, the Sun or the Moon.
+	searchEntry := widget.NewEntry()
+	searchEntry.SetPlaceHolder("Find a star or constellation: Mizar, 61 Cygni, alpha Lyrae, HR 5054, Lyra, Moon")
+	doFind := func() {
+		query := strings.TrimSpace(searchEntry.Text)
+		if query == "" {
+			return
+		}
+		matches := index.Search(query)
+		if len(matches) == 0 {
+			status.SetText(fmt.Sprintf("Nothing is called %q. Try a star's name, Bayer letter or Flamsteed number with its constellation, an HR number, a constellation, Sun or Moon.", query))
+			return
+		}
+		found, ok := sky.Reveal(matches[0])
+		if !ok {
+			status.SetText(fmt.Sprintf("Couldn't show %s.", matches[0].Label))
+			return
+		}
+		msg := found.Describe(sky.Time().In(loc).Format(captionTime))
+		if len(matches) > 1 {
+			var others []string
+			for _, m := range matches[1:min(len(matches), 4)] {
+				others = append(others, m.Label)
+			}
+			msg += " Also matches: " + strings.Join(others, ", ")
+			if len(matches) > 4 {
+				msg += fmt.Sprintf(" and %d more", len(matches)-4)
+			}
+			msg += "."
+		}
+		status.SetText(msg)
+	}
+	searchEntry.OnSubmitted = func(string) { doFind() }
+	searchRow := container.NewBorder(nil, nil, container.NewHBox(placeButton, nightButton), widget.NewButton("Find", doFind), searchEntry)
+
+	statusRow := container.NewBorder(nil, nil, nil, container.NewHBox(starNameCheck, figureCheck, gridCheck), status)
+	controls := container.NewVBox(placePanel, nightBox, timeRow, searchRow, statusRow)
 	w.SetContent(container.NewBorder(nil, controls, nil, nil, sky))
 	w.Resize(fyne.NewSize(1100, 900))
 

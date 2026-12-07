@@ -19,6 +19,7 @@ import (
 
 	"planetarium/internal/astro"
 	"planetarium/internal/catalog"
+	"planetarium/internal/find"
 	"planetarium/internal/night"
 )
 
@@ -185,6 +186,14 @@ func TestRenderSnapshot(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.SetTime(when)
+	}
+	if q := os.Getenv("SKY_FIND"); q != "" {
+		ms := find.NewIndex(s.stars, s.names).Search(q)
+		if len(ms) == 0 {
+			t.Fatalf("%q finds nothing", q)
+		}
+		r, _ := s.Reveal(ms[0])
+		t.Log(r.Describe("the time shown"))
 	}
 	if env := os.Getenv("SKY_CLICK"); env != "" {
 		var x, y float64

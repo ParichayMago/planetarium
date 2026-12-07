@@ -1,0 +1,302 @@
+// Package find looks things up by name: stars by proper name, Bayer letter,
+// Flamsteed number, HR or HD number, constellations by name or abbreviation,
+// and the Sun and Moon.
+package find
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"planetarium/internal/catalog"
+)
+
+// Kind says what a Match is.
+type Kind int
+
+const (
+	Star Kind = iota
+	Constellation
+	Sun
+	Moon
+)
+
+// Match is one thing a query can mean.
+type Match struct {
+	Kind  Kind
+	Index int    // into the stars (Star) or constellation names (Constellation) the Index was built from
+	Label string // how to refer to it: "Mizar", "α Lyrae", "Lyra"
+	tier  int    // 0 exact, 1 prefix, 2 contained
+	mag   float64
+	rank  int
+}
+
+// Index finds things by name.
+type Index struct {
+	stars []catalog.Star
+	cons  []catalog.ConstellationName
+
+	proper   []int            // stars that have a proper name
+	byKey    map[string][]int // designation keys to stars
+	byHR     map[int]int
+	byHD     map[int]int
+	conAbbr  map[string]string // normalised abbreviation or genitive to abbreviation
+	genitive map[string]string // abbreviation to genitive, as written
+}
+
+var greekFull = map[string]string{
+	"Alp": "alpha", "Bet": "beta", "Gam": "gamma", "Del": "delta", "Eps": "epsilon", "Zet": "zeta",
+	"Eta": "eta", "The": "theta", "Iot": "iota", "Kap": "kappa", "Lam": "lambda", "Mu": "mu",
+	"Nu": "nu", "Xi": "xi", "Omi": "omicron", "Pi": "pi", "Rho": "rho", "Sig": "sigma",
+	"Tau": "tau", "Ups": "upsilon", "Phi": "phi", "Chi": "chi", "Psi": "psi", "Ome": "omega",
+}
+
+var greekSymbol = map[string]string{
+	"α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta", "ε": "epsilon", "ζ": "zeta",
+	"η": "eta", "θ": "theta", "ι": "iota", "κ": "kappa", "λ": "lambda", "μ": "mu",
+	"ν": "nu", "ξ": "xi", "ο": "omicron", "π": "pi", "ρ": "rho", "σ": "sigma", "ς": "sigma",
+	"τ": "tau", "υ": "upsilon", "φ": "phi", "χ": "chi", "ψ": "psi", "ω": "omega",
+}
+
+// greekQuery maps what a person might type for a Greek letter to its full name.
+var greekQuery = map[string]string{}
+
+func init() {
+	for abbr, full := range greekFull {
+		greekQuery[strings.ToLower(abbr)] = full
+		greekQuery[full] = full
+	}
+	greekQuery["omikron"], greekQuery["ypsilon"] = "omicron", "upsilon"
+}
+
+var normaliser = strings.NewReplacer(
+	"¹", "1", "²", "2", "³", "3", "⁴", "4", "⁵", "5", "⁶", "6", "⁷", "7", "⁸", "8", "⁹", "9", "⁰", "0",
+	"ö", "o", "ó", "o", "ô", "o", "ò", "o", "é", "e", "è", "e", "ê", "e", "ë", "e", "á", "a", "à", "a",
+	"â", "a", "ä", "a", "ã", "a", "ā", "a", "í", "i", "î", "i", "ï", "i", "ú", "u", "û", "u", "ü", "u",
+	"ñ", "n", "ç", "c", "'", "", "’", "", ".", " ", ",", " ", "-", " ", "_", " ",
+)
+
+// norm lower-cases a query or a name, takes the accents off, writes Greek
+// letters out and squeezes the spaces.
+func norm(s string) string {
+	s = normaliser.Replace(strings.ToLower(s))
+	var b strings.Builder
+	for _, r := range s {
+		if g, ok := greekSymbol[string(r)]; ok {
+			b.WriteString(g)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
+// NewIndex indexes stars, whose proper names must already be attached, and
+// the constellations, whose order the Matches refer back to.
+func NewIndex(stars []catalog.Star, cons []catalog.ConstellationName) *Index {
+	ix := &Index{
+		stars: stars, cons: cons,
+		byKey: map[string][]int{}, byHR: map[int]int{}, byHD: map[int]int{},
+		conAbbr: map[string]string{}, genitive: map[string]string{},
+	}
+	for _, c := range cons {
+		ix.conAbbr[norm(c.Abbr)] = c.Abbr
+		ix.conAbbr[norm(c.Genitive)] = c.Abbr
+		ix.genitive[c.Abbr] = c.Genitive
+	}
+	for i, st := range stars {
+		ix.byHR[st.HR] = i
+		if st.HD != 0 {
+			if j, ok := ix.byHD[st.HD]; !ok || st.Mag < stars[j].Mag {
+				ix.byHD[st.HD] = i
+			}
+		}
+		if st.Proper != "" {
+			ix.proper = append(ix.proper, i)
+		}
+		if st.Con == "" {
+			continue
+		}
+		con := norm(st.Con)
+		if st.Flam != 0 {
+			ix.add(fmt.Sprintf("%d %s", st.Flam, con), i)
+		}
+		if st.Bayer != "" {
+			letter, digits := splitDigits(st.Bayer)
+			name := greekFull[letter]
+			ix.add(name+digits+" "+con, i)
+			if digits != "" {
+				ix.add(name+" "+con, i)
+			}
+		}
+	}
+	return ix
+}
+
+func (ix *Index) add(key string, star int) { ix.byKey[key] = append(ix.byKey[key], star) }
+
+func splitDigits(s string) (letters, digits string) {
+	i := strings.IndexFunc(s, func(r rune) bool { return r >= '0' && r <= '9' })
+	if i < 0 {
+		return s, ""
+	}
+	return s[:i], s[i:]
+}
+
+// Label is how a star is referred to: its proper name, else its Bayer letter
+// or Flamsteed number with the constellation, else its HR number.
+func (ix *Index) Label(star int) string {
+	st := ix.stars[star]
+	if st.Proper != "" {
+		return st.Proper
+	}
+	if st.Con != "" {
+		con := ix.genitive[st.Con]
+		if con == "" {
+			con = st.Con
+		}
+		if l := st.BayerLetter(); l != "" {
+			return l + " " + con
+		}
+		return fmt.Sprintf("%d %s", st.Flam, con)
+	}
+	return fmt.Sprintf("HR %d", st.HR)
+}
+
+var catalogNumber = regexp.MustCompile(`^(hr|hd)\s*(\d+)$`)
+
+// Search returns what a query could mean, best first: exact matches before
+// prefixes before names that merely contain it, and brighter stars first among
+// equals. It is empty when nothing matches.
+func (ix *Index) Search(query string) []Match {
+	q := norm(query)
+	if q == "" {
+		return nil
+	}
+	var out []Match
+	seen := map[[2]int]bool{}
+	addStar := func(i, tier int) {
+		if k := [2]int{int(Star), i}; !seen[k] {
+			seen[k] = true
+			out = append(out, Match{Kind: Star, Index: i, Label: ix.Label(i), tier: tier, mag: ix.stars[i].Mag})
+		}
+	}
+	addCon := func(i, tier int) {
+		if k := [2]int{int(Constellation), i}; !seen[k] {
+			seen[k] = true
+			out = append(out, Match{Kind: Constellation, Index: i, Label: ix.cons[i].Name, tier: tier, rank: ix.cons[i].Rank})
+		}
+	}
+
+	switch q {
+	case "sun":
+		out = append(out, Match{Kind: Sun, Label: "Sun"})
+	case "moon":
+		out = append(out, Match{Kind: Moon, Label: "Moon"})
+	}
+	if m := catalogNumber.FindStringSubmatch(q); m != nil {
+		n, _ := strconv.Atoi(m[2])
+		table := ix.byHR
+		if m[1] == "hd" {
+			table = ix.byHD
+		}
+		if i, ok := table[n]; ok {
+			addStar(i, 0)
+		}
+	}
+	for _, i := range ix.designated(q) {
+		addStar(i, 0)
+	}
+
+	// Names, from exact to contained.
+	for tier := 0; tier <= 2; tier++ {
+		if tier == 1 && len(out) > 0 {
+			break // an exact match is what was meant
+		}
+		if tier == 2 && (len(q) < 3 || len(out) > 0) {
+			break
+		}
+		for _, i := range ix.proper {
+			if nameMatches(norm(ix.stars[i].Proper), q, tier) {
+				addStar(i, tier)
+			}
+		}
+		for i, c := range ix.cons {
+			for _, n := range []string{c.Name, c.Abbr, c.English} {
+				if nameMatches(norm(n), q, tier) && (n != c.Abbr || tier == 0) {
+					addCon(i, tier)
+				}
+			}
+		}
+	}
+
+	sort.SliceStable(out, func(a, b int) bool {
+		x, y := out[a], out[b]
+		if x.tier != y.tier {
+			return x.tier < y.tier
+		}
+		if x.Kind != y.Kind {
+			return x.Kind > y.Kind // Sun and Moon, then constellations, then stars
+		}
+		if x.Kind == Constellation {
+			return x.rank < y.rank
+		}
+		return x.mag < y.mag
+	})
+	return out
+}
+
+func nameMatches(name, q string, tier int) bool {
+	switch tier {
+	case 0:
+		return name == q
+	case 1:
+		if strings.HasPrefix(name, q) {
+			return true
+		}
+		for _, w := range strings.Fields(name) {
+			if strings.HasPrefix(w, q) {
+				return true
+			}
+		}
+		return false
+	}
+	return strings.Contains(name, q)
+}
+
+// designated finds stars by a designation: a Flamsteed number or Bayer letter,
+// then the constellation as an abbreviation or in the genitive, e.g. "61
+// Cygni", "alpha lyr" or "pi 3 ori".
+func (ix *Index) designated(q string) []int {
+	t := strings.Fields(q)
+	if len(t) < 2 {
+		return nil
+	}
+	head, rest := t[0], t[1:]
+	letters, digits := splitDigits(head)
+	var key string
+	if letters == "" && digits != "" { // Flamsteed number
+		key = digits
+	} else {
+		full, ok := greekQuery[letters]
+		if !ok {
+			return nil
+		}
+		if digits == "" && len(rest) > 1 && isDigits(rest[0]) { // "pi 3 ori"
+			digits, rest = rest[0], rest[1:]
+		}
+		key = full + digits
+	}
+	abbr, ok := ix.conAbbr[strings.Join(rest, " ")]
+	if !ok {
+		return nil
+	}
+	return ix.byKey[key+" "+norm(abbr)]
+}
+
+func isDigits(s string) bool {
+	_, err := strconv.Atoi(s)
+	return err == nil
+}

@@ -29,6 +29,7 @@ const (
 // seen now.
 type figureLabel struct {
 	name  string
+	index int // in the Sky's constellation names
 	rank  int
 	dir   [3]float64
 	lines [][][3]float64 // the figure's polylines
@@ -84,8 +85,8 @@ func (s *Sky) placeConstellations() {
 	}
 	s.figureLabels = s.figureLabels[:0]
 	used := map[string]int{}
-	for _, n := range s.names {
-		l := figureLabel{name: n.Name, rank: n.Rank, dir: at(n.Pos)}
+	for i, n := range s.names {
+		l := figureLabel{name: n.Name, index: i, rank: n.Rank, dir: at(n.Pos)}
 		if k := used[n.ID]; k < len(byID[n.ID]) {
 			l.lines = byID[n.ID][k]
 		}
