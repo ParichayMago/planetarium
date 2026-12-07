@@ -104,7 +104,7 @@ func main() {
 		status,
 	)
 	w.SetContent(container.NewBorder(nil, controls, nil, nil, sky))
-	w.Resize(fyne.NewSize(860, 960))
+	w.Resize(fyne.NewSize(1100, 860))
 
 	go func() {
 		for range time.Tick(30 * time.Second) {

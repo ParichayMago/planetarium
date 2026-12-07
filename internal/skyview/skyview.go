@@ -1,8 +1,10 @@
-// Package skyview draws the whole visible sky as a Fyne widget.
+// Package skyview draws the sky as seen standing at a place, looking in one
+// direction, as a Fyne widget that can be dragged to turn and scrolled to zoom.
 package skyview
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"math"
 	"time"
@@ -15,25 +17,26 @@ import (
 	"planetarium/internal/catalog"
 )
 
-const (
-	margin     = 40.0 // pixels between the horizon circle and the widget edge
-	faintLimit = 6.5  // magnitude at which stars are barely drawn
-)
+const faintLimit = 6.5 // magnitude at which stars are barely drawn
 
 var (
-	background = color.NRGBA{R: 0x05, G: 0x06, B: 0x0a, A: 0xff}
-	skyColour  = color.NRGBA{R: 0x0a, G: 0x10, B: 0x24, A: 0xff}
-	horizonCol = color.NRGBA{R: 0x6a, G: 0x8f, B: 0xc8, A: 0xff}
-	gridCol    = color.NRGBA{R: 0x2a, G: 0x3a, B: 0x5c, A: 0xff}
-	northCol   = color.NRGBA{R: 0xff, G: 0x7a, B: 0x6a, A: 0xff}
-	compassCol = color.NRGBA{R: 0xd8, G: 0xe4, B: 0xff, A: 0xff}
-	minorCol   = color.NRGBA{R: 0x8a, G: 0x9a, B: 0xbb, A: 0xff}
-	textCol    = color.NRGBA{R: 0xb0, G: 0xbc, B: 0xd4, A: 0xff}
+	skyColour    = [3]float64{0x0a, 0x10, 0x24}
+	groundColour = [3]float64{0x0b, 0x0a, 0x09}
+	horizonCol   = [3]float64{0x6a, 0x8f, 0xc8}
+	northCol     = color.NRGBA{R: 0xff, G: 0x7a, B: 0x6a, A: 0xff}
+	compassCol   = color.NRGBA{R: 0xd8, G: 0xe4, B: 0xff, A: 0xff}
+	minorCol     = color.NRGBA{R: 0x9a, G: 0xaa, B: 0xcb, A: 0xff}
+	textCol      = color.NRGBA{R: 0xb0, G: 0xbc, B: 0xd4, A: 0xff}
 )
 
+// visibleStar is a star above the horizon at the displayed time.
+type visibleStar struct {
+	dir [3]float64 // unit vector (east, north, up)
+	mag float64
+}
+
 // Sky is a widget showing the stars above the horizon for a site and time.
-// The view looks straight up: the zenith is at the centre, north at the top
-// and east on the left, as on a paper star chart held overhead.
+// Drag with the mouse to turn and tilt the view; scroll to zoom.
 type Sky struct {
 	widget.BaseWidget
 
@@ -42,121 +45,209 @@ type Sky struct {
 	label string
 	loc   *time.Location // zone the caption shows the time in
 	when  time.Time
+	view  View
+
+	visible []visibleStar
 }
 
 // New returns a sky for the given stars and place. label names the place and
 // loc is the time zone in which the time is displayed.
 func New(stars []catalog.Star, site astro.Site, label string, loc *time.Location, when time.Time) *Sky {
-	s := &Sky{stars: stars, site: site, label: label, loc: loc, when: when}
+	s := &Sky{stars: stars, site: site, label: label, loc: loc, view: DefaultView()}
 	s.ExtendBaseWidget(s)
+	s.setTime(when)
 	return s
 }
 
 // SetTime changes the moment shown and redraws.
 func (s *Sky) SetTime(t time.Time) {
-	s.when = t
+	s.setTime(t)
 	s.Refresh()
 }
 
-// Project places an altitude and azimuth (degrees) on a disc whose radius is
-// 1 at the horizon and 0 at the zenith, using a stereographic projection.
-// The result is in screen orientation relative to the centre: x grows to the
-// right, y grows downward.
-func Project(alt, az float64) (x, y float64) {
-	r := math.Tan((90 - alt) * math.Pi / 360)
-	a := az * math.Pi / 180
-	return -r * math.Sin(a), -r * math.Cos(a)
+// View returns the current viewing direction and field of view.
+func (s *Sky) View() View { return s.view }
+
+// SetView points the view somewhere and redraws.
+func (s *Sky) SetView(v View) {
+	s.view = v.Clamped()
+	s.Refresh()
 }
 
-// StarRadius returns the dot radius in pixels for a visual magnitude.
+func (s *Sky) setTime(t time.Time) {
+	s.when = t
+	jd := astro.JulianDate(t)
+	lst := astro.LST(jd, s.site.Lon)
+	s.visible = s.visible[:0]
+	for _, st := range s.stars {
+		ra, dec := astro.Precess(st.RA, st.Dec, jd)
+		alt, az := astro.Horizontal(ra, dec, lst, s.site.Lat)
+		if alt < 0 {
+			continue
+		}
+		s.visible = append(s.visible, visibleStar{dir: direction(alt, az), mag: st.Mag})
+	}
+}
+
+// Dragged turns the view as if the sky were grabbed and pulled.
+func (s *Sky) Dragged(e *fyne.DragEvent) {
+	size := s.Size()
+	if size.Width <= 0 {
+		return
+	}
+	p := newProjection(s.view, float64(size.Width), float64(size.Height))
+	degPerPx := 180 / math.Pi / p.scale
+	v := s.view
+	v.Az -= float64(e.Dragged.DX) * degPerPx
+	v.Alt += float64(e.Dragged.DY) * degPerPx
+	s.SetView(v)
+}
+
+func (s *Sky) DragEnd() {}
+
+// Scrolled zooms in when the wheel turns away from the user.
+func (s *Sky) Scrolled(e *fyne.ScrollEvent) {
+	v := s.view
+	v.FOV *= math.Exp(-float64(e.Scrolled.DY) * 0.0065)
+	s.SetView(v)
+}
+
+// StarRadius returns the dot radius in logical pixels for a visual magnitude
+// at the default zoom.
 func StarRadius(mag float64) float32 {
 	r := 0.8 + (faintLimit-mag)*0.55
 	return float32(math.Max(0.8, r))
 }
 
-func starColour(mag float64) color.NRGBA {
-	b := 0.45 + 0.55*math.Min(1, math.Max(0, (faintLimit-mag)/4.5))
-	v := uint8(255 * b)
-	return color.NRGBA{R: v, G: v, B: v, A: 0xff}
+func starBrightness(mag float64) float64 {
+	return 0.45 + 0.55*math.Min(1, math.Max(0, (faintLimit-mag)/4.5))
 }
 
 func (s *Sky) CreateRenderer() fyne.WidgetRenderer {
-	return &renderer{sky: s}
+	r := &renderer{sky: s}
+	r.raster = canvas.NewRaster(r.draw)
+	r.raster.ScaleMode = canvas.ImageScalePixels
+	r.rebuild()
+	return r
 }
 
 type renderer struct {
 	sky     *Sky
 	size    fyne.Size
+	raster  *canvas.Raster
+	overlay []fyne.CanvasObject
 	objects []fyne.CanvasObject
 }
 
-func (r *renderer) MinSize() fyne.Size           { return fyne.NewSize(480, 480) }
+func (r *renderer) MinSize() fyne.Size           { return fyne.NewSize(480, 360) }
 func (r *renderer) Destroy()                     {}
 func (r *renderer) Objects() []fyne.CanvasObject { return r.objects }
-func (r *renderer) Layout(size fyne.Size)        { r.size = size; r.rebuild() }
-func (r *renderer) Refresh()                     { r.rebuild(); canvas.Refresh(r.sky) }
 
-func (r *renderer) rebuild() {
-	size := r.size
-	cx, cy := size.Width/2, size.Height/2
-	radius := float32(math.Min(float64(size.Width), float64(size.Height)))/2 - margin
-	if radius < 10 {
-		radius = 10
-	}
-	at := func(x, y float64) fyne.Position {
-		return fyne.NewPos(cx+float32(x)*radius, cy+float32(y)*radius)
-	}
-
-	objs := make([]fyne.CanvasObject, 0, 5200)
-
-	bg := canvas.NewRectangle(background)
-	bg.Resize(size)
-	objs = append(objs, bg)
-
-	disc := canvas.NewCircle(skyColour)
-	disc.StrokeColor = horizonCol
-	disc.StrokeWidth = 2
-	disc.Move(fyne.NewPos(cx-radius, cy-radius))
-	disc.Resize(fyne.NewSize(2*radius, 2*radius))
-	objs = append(objs, disc)
-
-	for _, alt := range []float64{30, 60} {
-		x, _ := Project(alt, 90)
-		rr := float32(-x) * radius
-		ring := canvas.NewCircle(color.Transparent)
-		ring.StrokeColor = gridCol
-		ring.StrokeWidth = 1
-		ring.Move(fyne.NewPos(cx-rr, cy-rr))
-		ring.Resize(fyne.NewSize(2*rr, 2*rr))
-		objs = append(objs, ring)
-	}
-
-	objs = append(objs, r.compass(cx, cy, radius, at)...)
-	objs = append(objs, r.starDots(at)...)
-	objs = append(objs, r.captions(size)...)
-	r.objects = objs
+func (r *renderer) Layout(size fyne.Size) {
+	r.size = size
+	r.raster.Resize(size)
+	r.rebuild()
 }
 
-func (r *renderer) compass(cx, cy, radius float32, at func(x, y float64) fyne.Position) []fyne.CanvasObject {
-	var objs []fyne.CanvasObject
-	names := []string{"N", "NE", "E", "SE", "S", "SW", "W", "NW"}
-	for i, name := range names {
-		az := float64(i) * 45
-		major := i%2 == 0
-		x, y := Project(0, az)
-		inner, outer := 1.0, 1.04
-		if major {
-			outer = 1.07
-		}
-		line := canvas.NewLine(horizonCol)
-		line.StrokeWidth = 2
-		line.Position1 = at(x*inner, y*inner)
-		line.Position2 = at(x*outer, y*outer)
-		objs = append(objs, line)
+func (r *renderer) Refresh() {
+	r.rebuild()
+	r.raster.Refresh()
+	canvas.Refresh(r.sky)
+}
 
-		col, textSize := color.Color(minorCol), float32(13)
+func (r *renderer) rebuild() {
+	r.overlay = r.labels()
+	r.objects = append([]fyne.CanvasObject{r.raster}, r.overlay...)
+}
+
+// draw paints the sky, ground, horizon line and stars at pixel resolution.
+func (r *renderer) draw(w, h int) image.Image {
+	s := r.sky
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	p := newProjection(s.view, float64(w), float64(h))
+
+	for y := 0; y < h; y++ {
+		row := img.Pix[y*img.Stride : y*img.Stride+4*w]
+		for x := 0; x < w; x++ {
+			term := p.horizonTerm(float64(x)+0.5, float64(y)+0.5)
+			base := skyColour
+			if term < 0 {
+				base = groundColour
+			}
+			// Distance in pixels from the horizon, for a 2px anti-aliased line.
+			d := math.Abs(term) * p.scale / 4
+			if cov := math.Min(1, 1.5+0.5-d); cov > 0 {
+				for i := range base {
+					base[i] += (horizonCol[i] - base[i]) * cov
+				}
+			}
+			row[4*x], row[4*x+1], row[4*x+2], row[4*x+3] = uint8(base[0]), uint8(base[1]), uint8(base[2]), 0xff
+		}
+	}
+
+	// Stars grow a little as you zoom in, but far more slowly than the sky does.
+	zoom := math.Pow(100/s.view.FOV, 0.25)
+	pxPerLogical := 1.0
+	if r.size.Width > 0 {
+		pxPerLogical = float64(w) / float64(r.size.Width)
+	}
+	for _, st := range s.visible {
+		x, y, ok := p.project(st.dir)
+		if !ok {
+			continue
+		}
+		rad := float64(StarRadius(st.mag)) * zoom * pxPerLogical
+		if x < -rad-2 || y < -rad-2 || x > float64(w)+rad+2 || y > float64(h)+rad+2 {
+			continue
+		}
+		drawStar(img, x, y, rad, starBrightness(st.mag))
+	}
+	return img
+}
+
+// drawStar blends a soft-edged white disc into img.
+func drawStar(img *image.RGBA, cx, cy, rad, brightness float64) {
+	x0, x1 := int(math.Floor(cx-rad-1)), int(math.Ceil(cx+rad+1))
+	y0, y1 := int(math.Floor(cy-rad-1)), int(math.Ceil(cy+rad+1))
+	b := img.Bounds()
+	for y := max(y0, b.Min.Y); y <= min(y1, b.Max.Y-1); y++ {
+		for x := max(x0, b.Min.X); x <= min(x1, b.Max.X-1); x++ {
+			d := math.Hypot(float64(x)+0.5-cx, float64(y)+0.5-cy)
+			cov := math.Min(1, rad+0.5-d) * brightness
+			if cov <= 0 {
+				continue
+			}
+			i := y*img.Stride + 4*x
+			for c := 0; c < 3; c++ {
+				old := float64(img.Pix[i+c])
+				img.Pix[i+c] = uint8(old + (255-old)*cov)
+			}
+		}
+	}
+}
+
+// labels builds the compass letters on the ground just under the horizon and
+// the captions in the corners.
+func (r *renderer) labels() []fyne.CanvasObject {
+	s := r.sky
+	size := r.size
+	var objs []fyne.CanvasObject
+	if size.Width <= 0 {
+		return objs
+	}
+	p := newProjection(s.view, float64(size.Width), float64(size.Height))
+
+	for i, name := range []string{"N", "NE", "E", "SE", "S", "SW", "W", "NW"} {
+		major := i%2 == 0
+		// Tick on the horizon and the letter a little below it.
+		az := float64(i) * 45
+		x, y, ok := p.project(direction(-2.5, az))
+		if !ok {
+			continue
+		}
+		col, textSize := color.Color(minorCol), float32(14)
 		if major {
-			col, textSize = compassCol, 20
+			col, textSize = compassCol, 24
 		}
 		if i == 0 {
 			col = northCol
@@ -165,45 +256,14 @@ func (r *renderer) compass(cx, cy, radius float32, at func(x, y float64) fyne.Po
 		txt.TextSize = textSize
 		txt.TextStyle = fyne.TextStyle{Bold: major}
 		ms := txt.MinSize()
-		lx, ly := x*1.0, y*1.0
-		offset := float32(12)
-		if major {
-			offset = 16
-		}
-		p := at(lx, ly)
-		dx, dy := float32(x), float32(y)
-		p.X += dx*(offset+8) - ms.Width/2
-		p.Y += dy*(offset+8) - ms.Height/2
-		txt.Move(p)
-		objs = append(objs, txt)
-	}
-	return objs
-}
-
-func (r *renderer) starDots(at func(x, y float64) fyne.Position) []fyne.CanvasObject {
-	s := r.sky
-	jd := astro.JulianDate(s.when)
-	lst := astro.LST(jd, s.site.Lon)
-	objs := make([]fyne.CanvasObject, 0, len(s.stars)/2+1)
-	for _, st := range s.stars {
-		ra, dec := astro.Precess(st.RA, st.Dec, jd)
-		alt, az := astro.Horizontal(ra, dec, lst, s.site.Lat)
-		if alt < 0 {
+		if x < -float64(ms.Width) || x > float64(size.Width)+float64(ms.Width) ||
+			y < -float64(ms.Height) || y > float64(size.Height)+float64(ms.Height) {
 			continue
 		}
-		x, y := Project(alt, az)
-		c := canvas.NewCircle(starColour(st.Mag))
-		rad := StarRadius(st.Mag)
-		p := at(x, y)
-		c.Position1 = fyne.NewPos(p.X-rad, p.Y-rad)
-		c.Position2 = fyne.NewPos(p.X+rad, p.Y+rad)
-		objs = append(objs, c)
+		txt.Move(fyne.NewPos(float32(x)-ms.Width/2, float32(y)-ms.Height/2))
+		objs = append(objs, txt)
 	}
-	return objs
-}
 
-func (r *renderer) captions(size fyne.Size) []fyne.CanvasObject {
-	s := r.sky
 	title := canvas.NewText(s.label, compassCol)
 	title.TextSize = 15
 	title.TextStyle = fyne.TextStyle{Bold: true}
@@ -213,10 +273,16 @@ func (r *renderer) captions(size fyne.Size) []fyne.CanvasObject {
 	when.TextSize = 13
 	when.Move(fyne.NewPos(10, 6+title.MinSize().Height))
 
-	hint := canvas.NewText("Looking straight up: north at top, east at left. Rim is the horizon.", textCol)
+	v := s.view
+	facing := canvas.NewText(fmt.Sprintf("Facing %s (%.0f°), altitude %.0f°, field of view %.0f°",
+		CompassName(v.Az), v.Az, v.Alt, v.FOV), textCol)
+	facing.TextSize = 13
+	facing.Move(fyne.NewPos(10, size.Height-facing.MinSize().Height-26))
+
+	hint := canvas.NewText("Drag to look around. Scroll to zoom.", textCol)
 	hint.TextSize = 12
 	hint.Move(fyne.NewPos(10, size.Height-hint.MinSize().Height-6))
-	return []fyne.CanvasObject{title, when, hint}
+	return append(objs, title, when, facing, hint)
 }
 
 // FormatSite describes a latitude and longitude, e.g. "54.97°N 2.10°W".
