@@ -69,10 +69,9 @@ func norm360(x float64) float64 {
 
 func clamp(x float64) float64 { return math.Max(-1, math.Min(1, x)) }
 
-// Sun returns the Sun's apparent right ascension and declination in degrees,
-// on the true equator and equinox of the date given by jd, to about 0.01°
-// (Meeus, Astronomical Algorithms, chapter 25).
-func Sun(jd float64) (ra, dec float64) {
+// sunApparent returns the Sun's apparent ecliptic longitude and the true
+// obliquity of the ecliptic, in radians, at jd.
+func sunApparent(jd float64) (lambda, eps float64) {
 	t := (jd - 2451545.0) / 36525
 	l0 := 280.46646 + 36000.76983*t + 0.0003032*t*t
 	m := (357.52911 + 35999.05029*t - 0.0001537*t*t) * rad
@@ -80,10 +79,24 @@ func Sun(jd float64) (ra, dec float64) {
 		(0.019993-0.000101*t)*math.Sin(2*m) +
 		0.000289*math.Sin(3*m)
 	omega := (125.04 - 1934.136*t) * rad
-	lambda := (l0 + c - 0.00569 - 0.00478*math.Sin(omega)) * rad
-	eps := (23.4392911 - 0.0130042*t + 0.00256*math.Cos(omega)) * rad
-	ra = norm360(math.Atan2(math.Cos(eps)*math.Sin(lambda), math.Cos(lambda)) / rad)
-	dec = math.Asin(math.Sin(eps)*math.Sin(lambda)) / rad
+	lambda = (l0 + c - 0.00569 - 0.00478*math.Sin(omega)) * rad
+	eps = (23.4392911 - 0.0130042*t + 0.00256*math.Cos(omega)) * rad
+	return lambda, eps
+}
+
+// Sun returns the Sun's apparent right ascension and declination in degrees,
+// on the true equator and equinox of the date given by jd, to about 0.01°
+// (Meeus, Astronomical Algorithms, chapter 25).
+func Sun(jd float64) (ra, dec float64) {
+	lambda, eps := sunApparent(jd)
+	return equatorial(lambda, 0, eps)
+}
+
+// equatorial converts ecliptic longitude and latitude to right ascension and
+// declination in degrees, all angles given in radians.
+func equatorial(lon, lat, eps float64) (ra, dec float64) {
+	ra = norm360(math.Atan2(math.Sin(lon)*math.Cos(eps)-math.Tan(lat)*math.Sin(eps), math.Cos(lon)) / rad)
+	dec = math.Asin(clamp(math.Sin(lat)*math.Cos(eps)+math.Cos(lat)*math.Sin(eps)*math.Sin(lon))) / rad
 	return ra, dec
 }
 

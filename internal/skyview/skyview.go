@@ -54,6 +54,13 @@ type Sky struct {
 
 	sunDir [3]float64 // unit vector to the Sun (east, north, up)
 	sunAlt float64    // altitude of the Sun's centre, degrees
+
+	moonDir    [3]float64 // unit vector to the Moon as seen from the ground
+	moonAlt    float64    // altitude of the Moon's centre, degrees
+	moonDist   float64    // km
+	moonLit    float64    // fraction of the disc lit
+	moonPhase  float64    // phase angle, degrees: 0 full, 180 new
+	moonWaxing bool
 }
 
 // New returns a sky for the given stars and place. label names the place and
@@ -107,6 +114,11 @@ func (s *Sky) setTime(t time.Time) {
 	sunRA, sunDec := astro.Sun(jd)
 	sunAlt, sunAz := astro.Horizontal(sunRA, sunDec, lst, s.site.Lat)
 	s.sunAlt, s.sunDir = sunAlt, direction(sunAlt, sunAz)
+	moonRA, moonDec, moonDist := astro.MoonEquatorial(jd)
+	moonRA, moonDec = astro.Topocentric(moonRA, moonDec, moonDist, lst, s.site.Lat)
+	moonAlt, moonAz := astro.Horizontal(moonRA, moonDec, lst, s.site.Lat)
+	s.moonAlt, s.moonDir, s.moonDist = moonAlt, direction(moonAlt, moonAz), moonDist
+	s.moonLit, s.moonPhase, s.moonWaxing = astro.MoonPhase(jd)
 	s.visible = s.visible[:0]
 	for _, st := range s.stars {
 		ra, dec := astro.Precess(st.RA, st.Dec, jd)
@@ -255,6 +267,9 @@ func (r *renderer) draw(w, h int) image.Image {
 			drawSun(img, x, y, 6*zoom*pxPerLogical, glow)
 		}
 	}
+	if m, ok := s.moonOnScreen(&p, moonMinRadius*zoom*pxPerLogical); ok {
+		drawMoon(img, m, s.moonPhase, day)
+	}
 	return img
 }
 
@@ -322,13 +337,21 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	}
 
 	if s.sunAlt > -0.3 {
-		if x, y, ok := p.project(s.sunDir); ok {
+		if x, y, ok := p.project(s.sunDir); ok && onScreen(x, y, 14, size) {
 			txt := canvas.NewText("Sun", sunLabelCol)
 			txt.TextSize = 14
 			txt.TextStyle = fyne.TextStyle{Bold: true}
 			txt.Move(fyne.NewPos(float32(x)+14, float32(y)-txt.MinSize().Height/2))
 			objs = append(objs, txt)
 		}
+	}
+
+	if m, ok := s.moonOnScreen(&p, moonMinRadius*math.Pow(100/s.view.FOV, 0.25)); ok && onScreen(m.x, m.y, m.rad, size) {
+		txt := canvas.NewText("Moon", moonLabel)
+		txt.TextSize = 14
+		txt.TextStyle = fyne.TextStyle{Bold: true}
+		txt.Move(fyne.NewPos(float32(m.x+m.rad)+6, float32(m.y)-txt.MinSize().Height/2))
+		objs = append(objs, txt)
 	}
 
 	title := canvas.NewText(s.label, compassCol)
@@ -344,6 +367,10 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	sun.TextSize = 13
 	sun.Move(fyne.NewPos(10, when.Position().Y+when.MinSize().Height))
 
+	moon := canvas.NewText(moonCaption(s.moonAlt, s.moonLit, s.moonWaxing), textCol)
+	moon.TextSize = 13
+	moon.Move(fyne.NewPos(10, sun.Position().Y+sun.MinSize().Height))
+
 	v := s.view
 	facing := canvas.NewText(fmt.Sprintf("Facing %s (%.0f°), altitude %.0f°, field of view %.0f°",
 		CompassName(v.Az), v.Az, v.Alt, v.FOV), textCol)
@@ -358,8 +385,8 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	// backing to stay readable.
 	if day := daylight(s.sunAlt); day > 0 {
 		backing := color.NRGBA{R: 0x0a, G: 0x10, B: 0x24, A: uint8(0xc0 * day)}
-		top := fyne.NewSize(max(title.MinSize().Width, when.MinSize().Width, sun.MinSize().Width)+16,
-			sun.Position().Y+sun.MinSize().Height+2)
+		top := fyne.NewSize(max(title.MinSize().Width, when.MinSize().Width, sun.MinSize().Width, moon.MinSize().Width)+16,
+			moon.Position().Y+moon.MinSize().Height+2)
 		bottom := fyne.NewSize(max(facing.MinSize().Width, hint.MinSize().Width)+16,
 			hint.MinSize().Height+facing.MinSize().Height+14)
 		objs = append([]fyne.CanvasObject{
@@ -367,7 +394,7 @@ func (r *renderer) labels() []fyne.CanvasObject {
 			backingRect(backing, fyne.NewPos(2, size.Height-bottom.Height-2), bottom),
 		}, objs...)
 	}
-	return append(objs, title, when, sun, facing, hint)
+	return append(objs, title, when, sun, moon, facing, hint)
 }
 
 func backingRect(c color.NRGBA, pos fyne.Position, size fyne.Size) *canvas.Rectangle {
@@ -441,4 +468,10 @@ func FormatSite(site astro.Site) string {
 func gridTextColour(sunAlt float64) color.Color {
 	c := lerp3([3]float64{float64(gridTextCol.R), float64(gridTextCol.G), float64(gridTextCol.B)}, white, daylight(sunAlt))
 	return color.NRGBA{R: uint8(c[0]), G: uint8(c[1]), B: uint8(c[2]), A: 0xff}
+}
+
+// onScreen reports whether a disc of radius rad at (x, y) touches a widget of
+// the given size.
+func onScreen(x, y, rad float64, size fyne.Size) bool {
+	return x >= -rad && y >= -rad && x <= float64(size.Width)+rad && y <= float64(size.Height)+rad
 }

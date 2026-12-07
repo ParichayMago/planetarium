@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/driver/software"
 	"fyne.io/fyne/v2/test"
@@ -538,6 +539,172 @@ func TestSunCaption(t *testing.T) {
 	} {
 		if got := sunCaption(alt); got != want {
 			t.Errorf("sunCaption(%v) = %q, want %q", alt, got, want)
+		}
+	}
+}
+
+// moonTestSky shows the first-quarter-ish Moon of 2026-12-16 18:30 UTC from
+// Hexham, 31° up in the south, with the Sun well below the western horizon.
+func moonTestSky(t *testing.T, v View) *Sky {
+	s := newTestSky(t)
+	s.SetTime(time.Date(2026, 12, 16, 18, 30, 0, 0, time.UTC))
+	s.SetView(v)
+	return s
+}
+
+func renderPixels(s *Sky) *image.RGBA {
+	r := s.CreateRenderer().(*renderer)
+	r.size = fyne.NewSize(1000, 700)
+	return r.draw(1000, 700).(*image.RGBA)
+}
+
+func brightness(img *image.RGBA, x, y float64) int {
+	i := img.PixOffset(int(x), int(y))
+	return int(img.Pix[i]) + int(img.Pix[i+1]) + int(img.Pix[i+2])
+}
+
+func TestMoonPhaseAndPosition(t *testing.T) {
+	s := moonTestSky(t, View{Az: 193, Alt: 31, FOV: 12})
+	lit, waxing := s.MoonLit()
+	if !waxing || lit < 0.40 || lit > 0.50 {
+		t.Errorf("Moon lit %.2f waxing %v, want about 45%% and waxing", lit, waxing)
+	}
+	if a := s.MoonAltitude(); a < 29 || a > 34 {
+		t.Errorf("Moon altitude %.1f, want about 31", a)
+	}
+}
+
+func TestMoonLitEdgeFacesTheSun(t *testing.T) {
+	s := moonTestSky(t, View{Az: 193, Alt: 31, FOV: 12})
+	p := newProjection(s.view, 1000, 700)
+	m, ok := s.moonOnScreen(&p, moonMinRadius)
+	if !ok {
+		t.Fatal("Moon not on screen")
+	}
+	if m.rad < 15 || m.rad > 30 {
+		t.Errorf("Moon radius %.1f px at a 12° field, want the true half degree, about 22", m.rad)
+	}
+	img := renderPixels(s)
+	towards := brightness(img, m.x+0.7*m.rad*m.dx, m.y+0.7*m.rad*m.dy)
+	away := brightness(img, m.x-0.7*m.rad*m.dx, m.y-0.7*m.rad*m.dy)
+	if towards < 450 || away > 250 {
+		t.Errorf("brightness towards the Sun %d and away %d: the lit edge should face the Sun", towards, away)
+	}
+	// The Sun is low in the south-west, so the lit edge points down and to the right.
+	if m.dx <= 0 || m.dy <= 0 {
+		t.Errorf("lit edge direction (%.2f, %.2f), want down and right on screen", m.dx, m.dy)
+	}
+}
+
+func TestMoonLitEdgeFollowsTheSunAcrossTheSky(t *testing.T) {
+	// Whatever the view, the screen direction of the lit edge must agree
+	// with the screen direction of the great circle to the Sun.
+	for _, v := range []View{{Az: 193, Alt: 31, FOV: 60}, {Az: 150, Alt: 60, FOV: 90}, {Az: 250, Alt: 10, FOV: 100}} {
+		s := moonTestSky(t, v)
+		p := newProjection(s.view, 1000, 700)
+		m, ok := s.moonOnScreen(&p, moonMinRadius)
+		if !ok {
+			continue
+		}
+		// Walk 1° towards the Sun from the Moon and see where that lands.
+		sun, mo := s.sunDir, s.moonDir
+		dot := mo[0]*sun[0] + mo[1]*sun[1] + mo[2]*sun[2]
+		var q [3]float64
+		var n float64
+		for i := range q {
+			q[i] = sun[i] - dot*mo[i]
+			n += q[i] * q[i]
+		}
+		n = math.Sqrt(n)
+		a := math.Pi / 180
+		var w [3]float64
+		for i := range w {
+			w[i] = mo[i]*math.Cos(a) + q[i]/n*math.Sin(a)
+		}
+		x, y, ok := p.project(w)
+		if !ok {
+			t.Fatal("not projectable")
+		}
+		l := math.Hypot(x-m.x, y-m.y)
+		near(t, "dx", m.dx, (x-m.x)/l, 0.02)
+		near(t, "dy", m.dy, (y-m.y)/l, 0.02)
+	}
+}
+
+func TestMoonIsLabelledOnlyWhenInView(t *testing.T) {
+	hasMoon := func(s *Sky) bool {
+		r := s.CreateRenderer()
+		r.Layout(fyne.NewSize(1000, 700))
+		for _, o := range r.Objects() {
+			if txt, ok := o.(*canvas.Text); ok && txt.Text == "Moon" {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasMoon(moonTestSky(t, View{Az: 193, Alt: 31, FOV: 60})) {
+		t.Error("no Moon label with the Moon in view")
+	}
+	if hasMoon(moonTestSky(t, View{Az: 0, Alt: 30, FOV: 60})) {
+		t.Error("Moon label with the Moon behind the viewer")
+	}
+	// Below the horizon: 2026-12-16 06:00 UTC, Moon about 40° down.
+	s := newTestSky(t)
+	s.SetTime(time.Date(2026, 12, 16, 6, 0, 0, 0, time.UTC))
+	s.SetView(View{Az: 193, Alt: 20, FOV: 100})
+	if hasMoon(s) {
+		t.Error("Moon label with the Moon below the horizon")
+	}
+}
+
+func TestMoonParallaxLowersIt(t *testing.T) {
+	s := moonTestSky(t, View{Az: 193, Alt: 31, FOV: 60})
+	jd := astro.JulianDate(s.when)
+	lst := astro.LST(jd, s.site.Lon)
+	ra, dec, _ := astro.MoonEquatorial(jd)
+	geo, _ := astro.Horizontal(ra, dec, lst, s.site.Lat)
+	if drop := geo - s.MoonAltitude(); drop < 0.6 || drop > 1.0 {
+		t.Errorf("topocentric Moon is %.2f° below the geocentric one, want 0.6-1.0", drop)
+	}
+}
+
+func TestMoonCaption(t *testing.T) {
+	for _, c := range []struct {
+		alt, lit float64
+		waxing   bool
+		want     string
+	}{
+		{31.44, 0.452, true, "Moon 45% lit, waxing crescent, 31.4° above the horizon"},
+		{-8.2, 0.996, false, "Moon 100% lit, full moon, 8.2° below the horizon"},
+		{5, 0.0, false, "Moon 0% lit, new moon, 5.0° above the horizon"},
+	} {
+		if got := moonCaption(c.alt, c.lit, c.waxing); got != c.want {
+			t.Errorf("got %q, want %q", got, c.want)
+		}
+	}
+}
+
+func TestFullMoonIsLitAllOver(t *testing.T) {
+	s := newTestSky(t)
+	// Full Moon, 2026-12-24 about 01:28 UTC; it is up in the west-north-west
+	// before dawn.
+	s.SetTime(time.Date(2026, 12, 24, 1, 28, 0, 0, time.UTC))
+	d := s.moonDir
+	alt := math.Asin(d[2]) * 180 / math.Pi
+	az := math.Mod(math.Atan2(d[0], d[1])*180/math.Pi+360, 360)
+	if lit, _ := s.MoonLit(); lit < 0.99 {
+		t.Fatalf("lit %.3f at full moon", lit)
+	}
+	s.SetView(View{Az: az, Alt: alt, FOV: 12})
+	p := newProjection(s.view, 1000, 700)
+	m, ok := s.moonOnScreen(&p, moonMinRadius)
+	if !ok {
+		t.Fatalf("Moon not on screen (alt %.1f az %.1f)", alt, az)
+	}
+	img := renderPixels(s)
+	for _, o := range [][2]float64{{0, 0}, {0.6, 0}, {-0.6, 0}, {0, 0.6}, {0, -0.6}} {
+		if b := brightness(img, m.x+o[0]*m.rad, m.y+o[1]*m.rad); b < 450 {
+			t.Errorf("full Moon at offset %v has brightness %d, want it all lit", o, b)
 		}
 	}
 }
