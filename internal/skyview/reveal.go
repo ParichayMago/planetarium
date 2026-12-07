@@ -23,6 +23,10 @@ type Reveal struct {
 	Alt    float64    // apparent altitude of it, or of the middle of a constellation, degrees
 	Vis    Visibility // whether it is above the horizon
 	Hidden bool       // above the horizon but lost in the Sun's or Moon's light
+	// BelowLimit is set for a star fainter than the limiting magnitude, which
+	// is therefore not drawn; Mag is its magnitude and Limit the limit.
+	BelowLimit bool
+	Mag, Limit float64
 }
 
 // Reveal turns the view to put what was found in the middle of the window and
@@ -46,7 +50,10 @@ func (s *Sky) Reveal(m find.Match) (Reveal, bool) {
 		s.selected = selection{kind: selStar, star: m.Index}
 		if up {
 			ml := newMoonlight(s.moonDir, s.moonApp, s.moonPhase, s.sunAlt)
-			r.Hidden = s.starVisibility(st.Mag, dir, frame(s.sunAlt).starLimit, ml) <= 0.05
+			r.Hidden = s.skyVisibility(st.Mag, dir, frame(s.sunAlt).starLimit, ml) <= 0.05
+		}
+		if s.beyondLimit(st.Mag) {
+			r.BelowLimit, r.Mag, r.Limit = true, st.Mag, s.LimitingMagnitude()
 		}
 		r.Vis = visibility(up)
 	case find.Sun:
@@ -68,6 +75,18 @@ func (s *Sky) Reveal(m find.Match) (Reveal, bool) {
 		if s.planets[pl].alt >= 0 {
 			ml := newMoonlight(s.moonDir, s.moonApp, s.moonPhase, s.sunAlt)
 			r.Hidden = s.planetVisibility(pl, frame(s.sunAlt).starLimit, ml) <= 0.05
+		}
+	case find.Messier:
+		if m.Index < 0 || m.Index >= len(s.messier) || m.Index >= len(s.messierPos) {
+			return Reveal{}, false
+		}
+		pos := s.messierPos[m.Index]
+		dir = pos.dir
+		s.selected = selection{kind: selMessier, messier: m.Index}
+		r.Vis = visibility(pos.up)
+		if pos.up {
+			ml := newMoonlight(s.moonDir, s.moonApp, s.moonPhase, s.sunAlt)
+			r.Hidden = s.messierVisibility(m.Index, frame(s.sunAlt).starLimit, ml) <= 0.05
 		}
 	case find.Constellation:
 		fig := s.figureFor(m.Index)
@@ -137,7 +156,13 @@ func (s *Sky) fovToFit(fig *figureLabel, dir [3]float64) float64 {
 			widest = math.Max(widest, math.Acos(math.Max(-1, math.Min(1, d[0]*dir[0]+d[1]*dir[1]+d[2]*dir[2]))))
 		}
 	}
-	// The window is wider than tall; the figure has to fit the short way.
+	return s.fovToHold(widest)
+}
+
+// fovToHold is the field of view that holds a circle of the given angular
+// radius in radians, with some margin, when it is centred.
+func (s *Sky) fovToHold(widest float64) float64 {
+	// The window is wider than tall; the circle has to fit the short way.
 	aspect := 0.7
 	if sz := s.Size(); sz.Width > 0 && sz.Height > 0 {
 		aspect = math.Min(1, float64(sz.Height)/float64(sz.Width))
@@ -231,6 +256,9 @@ func (r Reveal) Describe(when string) string {
 	msg := fmt.Sprintf("Showing %s, %.1f° above the horizon.", r.Label, r.Alt)
 	if r.Hidden {
 		msg += " The sky is too bright to see it at this time."
+	}
+	if r.BelowLimit {
+		msg += fmt.Sprintf(" At magnitude %.2f it is fainter than your limit of %.1f, so it isn't drawn.", r.Mag, r.Limit)
 	}
 	return msg
 }

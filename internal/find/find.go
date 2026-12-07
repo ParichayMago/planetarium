@@ -1,6 +1,7 @@
 // Package find looks things up by name: stars by proper name, Bayer letter,
 // Flamsteed number, HR or HD number, constellations by name or abbreviation,
-// the planets, and the Sun and Moon.
+// Messier objects by number, NGC number or name, the planets, and the Sun and
+// Moon.
 package find
 
 import (
@@ -23,12 +24,31 @@ const (
 	Sun
 	Moon
 	Planet
+	Messier
 )
+
+// order says how kinds rank among matches of the same quality: the Sun, Moon
+// and planets first, then constellations, then Messier objects, then stars.
+func (k Kind) order() int {
+	switch k {
+	case Planet:
+		return 5
+	case Moon:
+		return 4
+	case Sun:
+		return 3
+	case Constellation:
+		return 2
+	case Messier:
+		return 1
+	}
+	return 0
+}
 
 // Match is one thing a query can mean.
 type Match struct {
 	Kind  Kind
-	Index int    // into the stars (Star) or constellation names (Constellation) the Index was built from, or the planet's number (Planet)
+	Index int    // into the stars (Star), constellation names (Constellation) or Messier objects (Messier) the Index was built from, or the planet's number (Planet)
 	Label string // how to refer to it: "Mizar", "α Lyrae", "Lyra"
 	tier  int    // 0 exact, 1 prefix, 2 contained
 	mag   float64
@@ -39,6 +59,10 @@ type Match struct {
 type Index struct {
 	stars []catalog.Star
 	cons  []catalog.ConstellationName
+
+	messier   []catalog.Messier
+	byMessier map[int]int    // Messier number to object
+	byNGC     map[string]int // "ngc 224" to object
 
 	proper   []int            // stars that have a proper name
 	byKey    map[string][]int // designation keys to stars
@@ -77,7 +101,7 @@ var normaliser = strings.NewReplacer(
 	"¹", "1", "²", "2", "³", "3", "⁴", "4", "⁵", "5", "⁶", "6", "⁷", "7", "⁸", "8", "⁹", "9", "⁰", "0",
 	"ö", "o", "ó", "o", "ô", "o", "ò", "o", "é", "e", "è", "e", "ê", "e", "ë", "e", "á", "a", "à", "a",
 	"â", "a", "ä", "a", "ã", "a", "ā", "a", "í", "i", "î", "i", "ï", "i", "ú", "u", "û", "u", "ü", "u",
-	"ñ", "n", "ç", "c", "'", "", "’", "", ".", " ", ",", " ", "-", " ", "_", " ",
+	"ñ", "n", "ç", "c", "'", "", "’", "", "´", "", ".", " ", ",", " ", "-", " ", "_", " ",
 )
 
 // norm lower-cases a query or a name, takes the accents off, writes Greek
@@ -137,6 +161,40 @@ func NewIndex(stars []catalog.Star, cons []catalog.ConstellationName) *Index {
 	return ix
 }
 
+// SetMessier teaches the index the Messier objects, which Matches refer back to
+// by their position in objs. They are found by number (M31, Messier 31), by NGC
+// or IC number (NGC 224) and by name (Andromeda Galaxy).
+func (ix *Index) SetMessier(objs []catalog.Messier) {
+	ix.messier = objs
+	ix.byMessier, ix.byNGC = map[int]int{}, map[string]int{}
+	for i, m := range objs {
+		ix.byMessier[m.Number] = i
+		for _, k := range ngcKeys(m.Desig) {
+			ix.byNGC[k] = i
+		}
+	}
+}
+
+// ngcKeys turns a designation such as "NGC 224" or "NGC 5194/5" into the keys
+// it is found by, here "ngc 224" and "ngc 5194", "ngc 5195". Others, such as
+// "WN 4", have none.
+func ngcKeys(desig string) []string {
+	cat, rest, ok := strings.Cut(strings.ToLower(strings.TrimSpace(desig)), " ")
+	if !ok || (cat != "ngc" && cat != "ic") {
+		return nil
+	}
+	first, more, _ := strings.Cut(rest, "/")
+	if !isDigits(first) {
+		return nil
+	}
+	keys := []string{cat + " " + first}
+	if more != "" && isDigits(more) && len(more) <= len(first) {
+		// "5194/5" is 5194 and 5195: the tail replaces the end of the first.
+		keys = append(keys, cat+" "+first[:len(first)-len(more)]+more)
+	}
+	return keys
+}
+
 func (ix *Index) add(key string, star int) { ix.byKey[key] = append(ix.byKey[key], star) }
 
 func splitDigits(s string) (letters, digits string) {
@@ -168,6 +226,8 @@ func (ix *Index) Label(star int) string {
 }
 
 var catalogNumber = regexp.MustCompile(`^(hr|hd)\s*(\d+)$`)
+var messierNumber = regexp.MustCompile(`^(m|messier)\s*(\d+)$`)
+var ngcNumber = regexp.MustCompile(`^(ngc|ic)\s*(\d+)$`)
 
 // Search returns what a query could mean, best first: exact matches before
 // prefixes before names that merely contain it, and brighter stars first among
@@ -192,6 +252,13 @@ func (ix *Index) Search(query string) []Match {
 		}
 	}
 
+	addMessier := func(i, tier int) {
+		if k := [2]int{int(Messier), i}; !seen[k] {
+			seen[k] = true
+			out = append(out, Match{Kind: Messier, Index: i, Label: ix.messier[i].Label(), tier: tier, mag: ix.messier[i].Mag})
+		}
+	}
+
 	addPlanet := func(p astro.Planet, tier int) {
 		out = append(out, Match{Kind: Planet, Index: int(p), Label: p.String(), tier: tier})
 	}
@@ -210,6 +277,17 @@ func (ix *Index) Search(query string) []Match {
 		}
 		if i, ok := table[n]; ok {
 			addStar(i, 0)
+		}
+	}
+	if m := messierNumber.FindStringSubmatch(q); m != nil {
+		n, _ := strconv.Atoi(m[2])
+		if i, ok := ix.byMessier[n]; ok {
+			addMessier(i, 0)
+		}
+	}
+	if m := ngcNumber.FindStringSubmatch(q); m != nil {
+		if i, ok := ix.byNGC[m[1]+" "+strings.TrimLeft(m[2], "0")]; ok {
+			addMessier(i, 0)
 		}
 	}
 	for _, i := range ix.designated(q) {
@@ -234,6 +312,13 @@ func (ix *Index) Search(query string) []Match {
 				addPlanet(p, tier)
 			}
 		}
+		for i, m := range ix.messier {
+			for _, n := range []string{m.Alt, m.Name()} {
+				if n != "" && nameMatches(norm(n), q, tier) {
+					addMessier(i, tier)
+				}
+			}
+		}
 		for i, c := range ix.cons {
 			for _, n := range []string{c.Name, c.Abbr, c.English} {
 				if nameMatches(norm(n), q, tier) && (n != c.Abbr || tier == 0) {
@@ -249,7 +334,7 @@ func (ix *Index) Search(query string) []Match {
 			return x.tier < y.tier
 		}
 		if x.Kind != y.Kind {
-			return x.Kind > y.Kind // Sun and Moon, then constellations, then stars
+			return x.Kind.order() > y.Kind.order()
 		}
 		if x.Kind == Constellation {
 			return x.rank < y.rank

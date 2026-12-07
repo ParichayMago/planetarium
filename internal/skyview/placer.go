@@ -1,6 +1,8 @@
 package skyview
 
 import (
+	"math"
+
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 )
@@ -85,6 +87,39 @@ func (pl *placer) free(x, y float64, ms fyne.Size) bool {
 		}
 	}
 	return true
+}
+
+// beside finds a place for text of size ms next to a mark at (x, y), standing
+// gap pixels off it: the side that is clear, most wanted first, where a line
+// through the text counts against a place like several steps down the list. ok
+// is false when there is no clear place.
+func (pl *placer) beside(x, y float64, ms fyne.Size, gap float64) (px, py float64, ok bool) {
+	tw, th := float64(ms.Width), float64(ms.Height)
+	d := gap * 0.75
+	spots := [][2]float64{
+		{x + gap, y - th/2},
+		{x - gap - tw, y - th/2},
+		{x + d, y - d - th},
+		{x - d - tw, y - d - th},
+		{x + d, y + d},
+		{x - d - tw, y + d},
+		{x - tw/2, y - gap - th},
+		{x - tw/2, y + gap},
+	}
+	bestI, bestCost := -1, math.Inf(1)
+	for i, sp := range spots {
+		cost := float64(i)
+		if cost >= bestCost || !pl.free(sp[0], sp[1], ms) {
+			continue
+		}
+		if cost += 10 * float64(pl.struck(sp[0], sp[1], ms)); cost < bestCost {
+			bestI, bestCost = i, cost
+		}
+	}
+	if bestI < 0 {
+		return 0, 0, false
+	}
+	return spots[bestI][0], spots[bestI][1], true
 }
 
 // struck counts the figure lines that pass through the text.

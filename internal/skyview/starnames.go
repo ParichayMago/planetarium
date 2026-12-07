@@ -29,8 +29,19 @@ func (s *Sky) SetStarNames(on bool) {
 func (s *Sky) StarNames() bool { return s.showStarNames }
 
 // starVisibility is how plainly a star at direction dir shows now, given the Sun
-// and the Moon: 0 for a star lost in the sky, 1 for one at full strength.
+// and the Moon: 0 for a star lost in the sky or fainter than the limiting
+// magnitude, 1 for one at full strength.
 func (s *Sky) starVisibility(mag float64, dir [3]float64, sunLimit float64, ml *moonlight) float64 {
+	if s.beyondLimit(mag) {
+		return 0
+	}
+	return s.skyVisibility(mag, dir, sunLimit, ml)
+}
+
+// skyVisibility is how plainly something of the given magnitude shows against
+// the sky as the Sun and the Moon leave it, whatever the limiting magnitude
+// set for stars.
+func (s *Sky) skyVisibility(mag float64, dir [3]float64, sunLimit float64, ml *moonlight) float64 {
 	limit := sunLimit
 	if ml != nil {
 		limit = math.Min(limit, ml.starLimit(dir))
@@ -75,36 +86,12 @@ func (r *renderer) starNameObjects(p *projection, pl *placer) []fyne.CanvasObjec
 		txt := canvas.NewText(c.st.proper, col)
 		txt.TextSize = 12
 		ms := txt.MinSize()
-		tw, th := float64(ms.Width), float64(ms.Height)
 		gap := float64(StarRadius(c.st.mag))*zoom + selectionGap
-		d := gap * 0.75
-
-		// Places round the star, most wanted first; a line through the text
-		// counts against a place like several steps down the list.
-		spots := [][2]float64{
-			{c.x + gap, c.y - th/2},
-			{c.x - gap - tw, c.y - th/2},
-			{c.x + d, c.y - d - th},
-			{c.x - d - tw, c.y - d - th},
-			{c.x + d, c.y + d},
-			{c.x - d - tw, c.y + d},
-			{c.x - tw/2, c.y - gap - th},
-			{c.x - tw/2, c.y + gap},
-		}
-		bestI, bestCost := -1, math.Inf(1)
-		for i, sp := range spots {
-			cost := float64(i)
-			if cost >= bestCost || !pl.free(sp[0], sp[1], ms) {
-				continue
-			}
-			if cost += 10 * float64(pl.struck(sp[0], sp[1], ms)); cost < bestCost {
-				bestI, bestCost = i, cost
-			}
-		}
-		if bestI < 0 {
+		px, py, ok := pl.beside(c.x, c.y, ms, gap)
+		if !ok {
 			continue
 		}
-		txt.Move(fyne.NewPos(float32(spots[bestI][0]), float32(spots[bestI][1])))
+		txt.Move(fyne.NewPos(float32(px), float32(py)))
 		pl.addName(txt, selection{kind: selStar, star: c.st.star})
 		objs = append(objs, txt)
 	}

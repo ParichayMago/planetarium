@@ -21,15 +21,17 @@ const (
 	selMoon
 	selPlanet
 	selConstellation
+	selMessier
 )
 
 // selection is the object last clicked on.
 type selection struct {
-	kind   selKind
-	star   int // index in the Sky's stars, for a star
-	con    int // index in the Sky's constellation names, for a constellation
-	bright int // its brightest designated star, or -1
-	planet astro.Planet
+	kind    selKind
+	star    int // index in the Sky's stars, for a star
+	con     int // index in the Sky's constellation names, for a constellation
+	bright  int // its brightest designated star, or -1
+	planet  astro.Planet
+	messier int // index in the Sky's Messier objects, for one
 }
 
 // selectionGap is how far, in pixels, the ring round the selected object
@@ -86,6 +88,9 @@ func (s *Sky) pick(x, y float64, size fyne.Size) selection {
 	}
 	if pl := s.pickPlanet(&p, x, y, zoom); pl >= 0 {
 		return selection{kind: selPlanet, planet: pl}
+	}
+	if i := s.pickMessier(&p, x, y, zoom); i >= 0 {
+		return selection{kind: selMessier, messier: i}
 	}
 	// A name written on the sky is what it names, before any star beside it.
 	for _, h := range s.nameHits {
@@ -173,6 +178,10 @@ func (s *Sky) Info() []string {
 		return append(s.planetInfo(s.selected.planet), s.passageInfo()...)
 	case selConstellation:
 		return s.constellationInfo()
+	case selMessier:
+		if i := s.selected.messier; i >= 0 && i < len(s.messier) && i < len(s.messierPos) {
+			return append(s.messierInfo(i), s.passageInfo()...)
+		}
 	}
 	return nil
 }
@@ -316,6 +325,8 @@ func (s *Sky) selectedOnScreen(p *projection) (x, y, rad float64, ok bool) {
 		return m.x, m.y, m.rad, ok
 	case selPlanet:
 		return s.planetOnScreen(p, s.selected.planet, zoom)
+	case selMessier:
+		return s.messierOnScreen(p, s.selected.messier, zoom)
 	}
 	return 0, 0, 0, false
 }

@@ -22,6 +22,14 @@ func (s *Sky) track() (night.Track, bool) {
 			ra, dec := astro.Precess(st.RA, st.Dec, jd)
 			return ra, dec, 0
 		}}, true
+	case selMessier:
+		if i := s.selected.messier; i >= 0 && i < len(s.messier) {
+			m := s.messier[i]
+			return night.Track{Position: func(jd float64) (float64, float64, float64) {
+				ra, dec := astro.Precess(m.Pos.RA, m.Pos.Dec, jd)
+				return ra, dec, 0
+			}}, true
+		}
 	case selPlanet:
 		pl := s.selected.planet
 		return night.Track{Position: func(jd float64) (float64, float64, float64) {
@@ -230,7 +238,7 @@ func (s *Sky) faceHorizonAt(t time.Time) {
 	jd := astro.JulianDate(t)
 	ra, dec, _ := tr.Position(jd)
 	_, az := astro.Horizontal(ra, dec, astro.LST(jd, s.site.Lon), s.site.Lat)
-	s.view = View{Az: az, Alt: horizonViewAlt * s.view.FOV, FOV: s.view.FOV}.Clamped()
+	s.view = View{Az: az, Alt: horizonViewAlt * s.view.FOV, FOV: s.view.FOV, Inverted: s.view.Inverted}.Clamped()
 }
 
 // MouseIn, MouseMoved and MouseOut turn the pointer into a hand over the

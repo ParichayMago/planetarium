@@ -15,6 +15,10 @@ type View struct {
 	Az  float64 // degrees from north through east, [0, 360)
 	Alt float64 // degrees above the horizon
 	FOV float64 // horizontal field of view in degrees
+	// Inverted turns the picture through 180° about its middle, as a finder
+	// without a diagonal shows it: the horizon is at the top and the zenith
+	// down. Where the view is looking is the same.
+	Inverted bool
 }
 
 // DefaultView faces south, tilted up enough to put the horizon near the
@@ -56,6 +60,9 @@ type projection struct {
 	fwd, right, up [3]float64
 	// sinAlt, cosAlt of the view centre, used for the horizon.
 	sinAlt, cosAlt float64
+	// inverted says the picture is turned through 180°: right and up are the
+	// other way round.
+	inverted bool
 }
 
 func newProjection(v View, width, height float64) projection {
@@ -70,6 +77,19 @@ func newProjection(v View, width, height float64) projection {
 	}
 	// Half the width spans FOV/2 from the centre; stereographic r = 2 tan(θ/2).
 	p.scale = width / 2 / (2 * math.Tan(v.FOV*rad/4))
+	if v.Inverted {
+		p = p.turned()
+	}
+	return p
+}
+
+// turned is the projection with the picture turned through 180° about its
+// middle, or turned back if it is.
+func (p projection) turned() projection {
+	for i := range p.right {
+		p.right[i], p.up[i] = -p.right[i], -p.up[i]
+	}
+	p.inverted = !p.inverted
 	return p
 }
 
@@ -100,6 +120,9 @@ func (p *projection) project(v [3]float64) (x, y float64, ok bool) {
 func (p *projection) horizonTerm(px, py float64) float64 {
 	x := (px - p.cx) / p.scale
 	y := (p.cy - py) / p.scale
+	if p.inverted {
+		x, y = -x, -y
+	}
 	return 4*p.cosAlt*y + p.sinAlt*(4-x*x-y*y)
 }
 
@@ -130,6 +153,9 @@ func ZoomAbout(v View, fov, px, py, width, height float64) View {
 	after := newProjection(v, width, height)
 	x := (px - after.cx) / after.scale
 	y := (after.cy - py) / after.scale
+	if after.inverted {
+		x, y = -x, -y
+	}
 	d := 4 + x*x + y*y
 	r, u, f := 4*x/d, 4*y/d, (4-x*x-y*y)/d // anchor's place in the new view frame
 

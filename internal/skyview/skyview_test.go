@@ -19,7 +19,6 @@ import (
 
 	"planetarium/internal/astro"
 	"planetarium/internal/catalog"
-	"planetarium/internal/find"
 	"planetarium/internal/night"
 )
 
@@ -173,6 +172,7 @@ func TestDragAndScroll(t *testing.T) {
 func TestRenderSnapshot(t *testing.T) {
 	s := newTestSky(t)
 	withConstellations(t, s)
+	withMessier(t, s)
 	v := DefaultView()
 	if env := os.Getenv("SKY_VIEW"); env != "" {
 		if _, err := fmt.Sscanf(env, "%g,%g,%g", &v.Az, &v.Alt, &v.FOV); err != nil {
@@ -188,12 +188,33 @@ func TestRenderSnapshot(t *testing.T) {
 		s.SetTime(when)
 	}
 	if q := os.Getenv("SKY_FIND"); q != "" {
-		ms := find.NewIndex(s.stars, s.names).Search(q)
+		ms := messierIndex(s).Search(q)
 		if len(ms) == 0 {
 			t.Fatalf("%q finds nothing", q)
 		}
 		r, _ := s.Reveal(ms[0])
 		t.Log(r.Describe("the time shown"))
+	}
+	if os.Getenv("SKY_INVERT") != "" {
+		s.SetInverted(true)
+	}
+	if env := os.Getenv("SKY_LIMIT"); env != "" { // limiting magnitude
+		m, err := ParseLimitingMagnitude(env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.SetLimitingMagnitude(m)
+		s.SetMagnitudeLimit(true)
+		t.Log(s.MagnitudeLimitNote())
+	}
+	if env := os.Getenv("SKY_FIELD"); env != "" { // field circle diameters in degrees, framed
+		degs, err := ParseFieldDiameters(env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.SetFieldDiameters(degs...)
+		s.SetField(true)
+		s.FrameField()
 	}
 	if env := os.Getenv("SKY_CLICK"); env != "" {
 		var x, y float64

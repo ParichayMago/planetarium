@@ -101,7 +101,7 @@ func TestFainterNamesComeInAsYouZoom(t *testing.T) {
 }
 
 func TestStarNamesAvoidAllOtherText(t *testing.T) {
-	for _, v := range []View{{150, 50, 160}, {180, 22, 100}, {165, 40, 30}, {170, 30, 8}} {
+	for _, v := range []View{{Az: 150, Alt: 50, FOV: 160}, {Az: 180, Alt: 22, FOV: 100}, {Az: 165, Alt: 40, FOV: 30}, {Az: 170, Alt: 30, FOV: 8}} {
 		s := orionNight(t, v)
 		r := s.CreateRenderer()
 		r.Layout(fyne.NewSize(1000, 700))

@@ -75,14 +75,14 @@ func planetRadius(mag float64) float64 {
 	return math.Max(planetMinRadius, math.Min(planetMaxRadius, float64(StarRadius(mag))+0.8))
 }
 
-// planetVisibility is how plainly a planet shows now, as starVisibility does
+// planetVisibility is how plainly a planet shows now, as skyVisibility does
 // for a star.
 func (s *Sky) planetVisibility(p astro.Planet, sunLimit float64, ml *moonlight) float64 {
 	pl := &s.planets[p]
 	if pl.alt < -horizonSlack {
 		return 0
 	}
-	return s.starVisibility(math.Min(pl.Magnitude, planetFadeMag), pl.dir, sunLimit, ml)
+	return s.skyVisibility(math.Min(pl.Magnitude, planetFadeMag), pl.dir, sunLimit, ml)
 }
 
 // planetOnScreen places a planet in the projection p: the centre and the

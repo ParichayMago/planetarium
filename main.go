@@ -23,6 +23,7 @@ import (
 	"planetarium/internal/find"
 	"planetarium/internal/night"
 	"planetarium/internal/place"
+	"planetarium/internal/settings"
 	"planetarium/internal/skyview"
 	"planetarium/internal/timeinput"
 )
@@ -38,6 +39,9 @@ var constellationLines string
 
 //go:embed data/constellations.json
 var constellationNames string
+
+//go:embed data/messier.json
+var messierData string
 
 // The places the program knows at the start. The first one is where it opens.
 // Longitude is negative west.
@@ -97,6 +101,11 @@ func main() {
 		log.Fatalf("reading constellation names: %v", err)
 	}
 
+	messier, err := catalog.ParseMessier(strings.NewReader(messierData))
+	if err != nil {
+		log.Fatalf("reading Messier catalogue: %v", err)
+	}
+
 	// Saved places live in the user's settings folder. If it can't be found
 	// the program still works; places just aren't remembered.
 	placesPath, pathErr := place.DefaultPath()
@@ -105,6 +114,21 @@ func main() {
 		places, loadWarning = place.LoadList(placesPath, startPlaces)
 	} else {
 		loadWarning = pathErr.Error() + ". Places you add won't be remembered."
+	}
+
+	// How the finder controls were left: the turn of the view, the field
+	// circles and the magnitude limit. As with places, the program still works
+	// if they can't be kept.
+	settingsPath, settingsPathErr := settings.DefaultPath()
+	saved := settings.Defaults()
+	if settingsPathErr == nil {
+		var warning string
+		saved, warning = settings.Load(settingsPath)
+		if warning != "" {
+			loadWarning = strings.TrimSpace(loadWarning + " " + warning)
+		}
+	} else {
+		loadWarning = strings.TrimSpace(loadWarning + " " + settingsPathErr.Error() + ". Finder settings won't be remembered.")
 	}
 	here := startPlaces[0]
 	for _, p := range places {
@@ -124,7 +148,10 @@ func main() {
 	site := astro.Site{Lat: here.Lat, Lon: here.Lon}
 	sky := skyview.New(stars, site, placeLabel(here), loc, now)
 	sky.SetConstellations(figures, names)
+	sky.SetMessier(messier)
+	sky.ApplySettings(saved)
 	index := find.NewIndex(stars, names)
+	index.SetMessier(messier)
 
 	// These are only touched on the UI thread. live means the sky follows the
 	// clock. Typing in a time field stops that so the ticker can't overwrite
@@ -393,6 +420,101 @@ func main() {
 	starNameCheck.SetChecked(sky.StarNames())
 	eclipticCheck := widget.NewCheck("Ecliptic", sky.SetEcliptic)
 	eclipticCheck.SetChecked(sky.Ecliptic())
+	messierCheck := widget.NewCheck("Messier objects", sky.SetMessierMarks)
+	messierCheck.SetChecked(sky.MessierMarks())
+
+	// saveSettings keeps the finder controls for the next run.
+	saveSettings := func() {
+		if settingsPathErr != nil {
+			return
+		}
+		if err := settings.Save(settingsPath, sky.Settings()); err != nil {
+			status.SetText(status.Text + " (Couldn't save your finder settings: " + err.Error() + ".)")
+		}
+	}
+
+	// The limiting magnitude: stars fainter than it are left out, to match
+	// what can be seen through a town's sky. The status line says when it has
+	// reached the limit of the catalogue itself.
+	limitEntry := widget.NewEntry()
+	limitEntry.SetText(strconv.FormatFloat(sky.LimitingMagnitude(), 'f', -1, 64))
+	limitEntry.SetPlaceHolder("magnitude")
+	limitCheck := widget.NewCheck("Magnitude limit", nil)
+	limitCheck.SetChecked(sky.MagnitudeLimitOn()) // before its handler is set, so it only shows what was saved
+	applyLimit := func() {
+		m, err := skyview.ParseLimitingMagnitude(limitEntry.Text)
+		if err != nil {
+			status.SetText(err.Error())
+			return
+		}
+		sky.SetLimitingMagnitude(m)
+		if limitCheck.Checked {
+			status.SetText(sky.MagnitudeLimitNote())
+		}
+		saveSettings()
+	}
+	limitCheck.OnChanged = func(on bool) {
+		sky.SetMagnitudeLimit(on)
+		if on {
+			applyLimit()
+		} else {
+			status.SetText("Showing every star in the catalogue the sky allows.")
+			saveSettings()
+		}
+	}
+	limitEntry.OnSubmitted = func(string) {
+		if !limitCheck.Checked {
+			limitCheck.SetChecked(true) // which applies it
+			return
+		}
+		applyLimit()
+	}
+
+	// The field circles: circles of chosen widths in degrees on the sky, at
+	// the scale of the sky and sharing a centre, to compare what a finder, an
+	// eyepiece or a camera shows. Turning them on, or changing the widths,
+	// frames them.
+	fieldEntry := widget.NewEntry()
+	var widths []string
+	for _, d := range sky.FieldDiameters() {
+		widths = append(widths, strconv.FormatFloat(d, 'f', -1, 64))
+	}
+	fieldEntry.SetText(strings.Join(widths, ", "))
+	fieldEntry.SetPlaceHolder("degrees, e.g. 5, 1")
+	fieldCheck := widget.NewCheck("Field circles", nil)
+	fieldCheck.SetChecked(sky.Field()) // before its handler is set, so it only shows what was saved
+	applyField := func() {
+		degs, err := skyview.ParseFieldDiameters(fieldEntry.Text)
+		if err != nil {
+			status.SetText(err.Error())
+			return
+		}
+		sky.SetFieldDiameters(degs...)
+		if fieldCheck.Checked {
+			sky.FrameField()
+			var shown []string
+			for _, d := range degs {
+				shown = append(shown, strconv.FormatFloat(d, 'g', 3, 64)+"°")
+			}
+			status.SetText(fmt.Sprintf("Field circles of %s, centred on %s and drawn to the scale of the sky.", strings.Join(shown, " and "), sky.FieldCentreName()))
+		}
+		saveSettings()
+	}
+	fieldCheck.OnChanged = func(on bool) {
+		sky.SetField(on)
+		if on {
+			applyField()
+		} else {
+			saveSettings()
+		}
+	}
+	fieldEntry.OnSubmitted = func(string) {
+		if !fieldCheck.Checked {
+			fieldCheck.SetChecked(true) // which applies it
+			return
+		}
+		applyField()
+	}
 
 	// Time controls fill one row. The place fields stay hidden until asked
 	// for, and the status line shares a row with the grid, ecliptic, constellation and star name switches, so the sky
@@ -508,9 +630,10 @@ func main() {
 	})
 
 	// Finding things by name: a star's proper name, Bayer letter or Flamsteed
-	// number, an HR number, a constellation, a planet, the Sun or the Moon.
+	// number, an HR number, a constellation, a Messier object, a planet, the
+	// Sun or the Moon.
 	searchEntry := widget.NewEntry()
-	searchEntry.SetPlaceHolder("Find a star or constellation: Mizar, 61 Cygni, alpha Lyrae, HR 5054, Lyra, Saturn, Moon")
+	searchEntry.SetPlaceHolder("Find a star, constellation or Messier object: Mizar, 61 Cygni, alpha Lyrae, HR 5054, Lyra, M31, Andromeda Galaxy, Saturn, Moon")
 	doFind := func() {
 		query := strings.TrimSpace(searchEntry.Text)
 		if query == "" {
@@ -518,7 +641,7 @@ func main() {
 		}
 		matches := index.Search(query)
 		if len(matches) == 0 {
-			status.SetText(fmt.Sprintf("Nothing is called %q. Try a star's name, Bayer letter or Flamsteed number with its constellation, an HR number, a constellation, a planet, Sun or Moon.", query))
+			status.SetText(fmt.Sprintf("Nothing is called %q. Try a star's name, Bayer letter or Flamsteed number with its constellation, an HR number, a constellation, a Messier object (M31, NGC 224 or its name), a planet, Sun or Moon.", query))
 			return
 		}
 		found, ok := sky.Reveal(matches[0])
@@ -543,8 +666,27 @@ func main() {
 	searchEntry.OnSubmitted = func(string) { doFind() }
 	searchRow := container.NewBorder(nil, nil, container.NewHBox(placeButton, nightButton), widget.NewButton("Find", doFind), searchEntry)
 
-	statusRow := container.NewBorder(nil, nil, nil, container.NewHBox(starNameCheck, figureCheck, eclipticCheck, gridCheck), status)
-	controls := container.NewVBox(placePanel, nightBox, timeRow, searchRow, statusRow)
+	statusRow := container.NewBorder(nil, nil, nil, container.NewHBox(messierCheck, starNameCheck, figureCheck, eclipticCheck, gridCheck), status)
+	// A finder without a diagonal shows the sky turned through 180°. Positions
+	// and position angles on the sky do not change, only how they are drawn.
+	invertCheck := widget.NewCheck("Finder view turned 180°", nil)
+	invertCheck.SetChecked(sky.Inverted()) // before its handler is set, so it only shows what was saved
+	invertCheck.OnChanged = func(on bool) {
+		sky.SetInverted(on)
+		if on {
+			status.SetText("The view is turned through 180° like an inverting finder: the horizon is at the top and the zenith down. Position angles on the sky are the same; the cards give the direction as drawn.")
+		} else {
+			status.SetText("The view is the right way up again.")
+		}
+		saveSettings()
+	}
+
+	// The controls that take a number, and the finder's turn, sit in a row of their own.
+	numberRow := container.NewHBox(
+		limitCheck, sized(70, limitEntry),
+		fieldCheck, sized(110, fieldEntry), widget.NewLabel("°"),
+		invertCheck)
+	controls := container.NewVBox(placePanel, nightBox, timeRow, searchRow, numberRow, statusRow)
 	w.SetContent(container.NewBorder(nil, controls, nil, nil, sky))
 	w.Resize(fyne.NewSize(1100, 900))
 

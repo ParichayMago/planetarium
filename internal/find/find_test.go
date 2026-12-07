@@ -192,3 +192,96 @@ func TestSearchFindsPlanets(t *testing.T) {
 		}
 	}
 }
+
+func messierIndex(t *testing.T) (*Index, []catalog.Messier) {
+	t.Helper()
+	ix, _, _ := realIndex(t)
+	f, err := os.Open("../../data/messier.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	objs, err := catalog.ParseMessier(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix.SetMessier(objs)
+	return ix, objs
+}
+
+func TestSearchFindsMessierObjects(t *testing.T) {
+	ix, objs := messierIndex(t)
+	for q, want := range map[string]int{
+		"M31": 31, "m31": 31, "M 31": 31, "Messier 31": 31, "messier31": 31, "M.31": 31,
+		"NGC 224": 31, "ngc224": 31,
+		"Andromeda Galaxy": 31, "andromeda galaxy": 31,
+		"M1": 1, "Crab Nebula": 1, "crab neb": 1,
+		"M45": 45, "pleiades": 45, "praesepe": 44,
+		"NGC 5194": 51, "NGC 5195": 51, // M51 is catalogued as NGC 5194/5
+		"IC 4725":       25,
+		"Bode's Galaxy": 81, "bodes galaxy": 81,
+		"sombrero": 104, "M110": 110,
+	} {
+		ms := ix.Search(q)
+		if len(ms) == 0 || ms[0].Kind != Messier || objs[ms[0].Index].Number != want {
+			t.Errorf("%q finds %+v, want M%d first", q, ms, want)
+		}
+	}
+	for _, q := range []string{"M111", "M0", "NGC 99999", "WN 4"} {
+		for _, m := range ix.Search(q) {
+			if m.Kind == Messier {
+				t.Errorf("%q finds %s", q, m.Label)
+			}
+		}
+	}
+}
+
+func TestSearchAndromedaIsTheConstellationAndTheGalaxy(t *testing.T) {
+	ix, objs := messierIndex(t)
+	ms := ix.Search("Andromeda")
+	if len(ms) < 2 || ms[0].Kind != Constellation || ms[0].Label != "Andromeda" {
+		t.Fatalf("andromeda finds %+v", ms)
+	}
+	found := false
+	for _, m := range ms[1:] {
+		if m.Kind == Messier && objs[m.Index].Number == 31 {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("andromeda doesn't also find M31: %+v", ms)
+	}
+	if ms[1].Label != "Andromeda Galaxy (M31)" {
+		t.Errorf("second match is %q", ms[1].Label)
+	}
+}
+
+func TestMessierDoesNotDisturbOtherSearches(t *testing.T) {
+	plain, _, _ := realIndex(t)
+	withM, _ := messierIndex(t)
+	for _, q := range []string{"Orion", "Lyra", "Mizar", "alk", "alpha centauri", "61 cygni", "Saturn", "moon", "ursa", "HR 5054"} {
+		a, b := plain.Search(q), withM.Search(q)
+		if len(a) != len(b) {
+			t.Errorf("%q finds %d, and %d once Messier objects are known: %+v", q, len(a), len(b), b)
+			continue
+		}
+		for i := range a {
+			if a[i].Kind != b[i].Kind || a[i].Index != b[i].Index {
+				t.Errorf("%q: match %d differs: %+v and %+v", q, i, a[i], b[i])
+			}
+		}
+	}
+}
+
+func TestSearchBrightMessierFirstAmongPrefixes(t *testing.T) {
+	ix, objs := messierIndex(t)
+	ms := ix.Search("galaxy")
+	if len(ms) < 5 || objs[ms[0].Index].Number != 31 {
+		t.Fatalf("galaxy finds %d, first %+v", len(ms), ms[0])
+	}
+	for i := 1; i < len(ms); i++ {
+		if objs[ms[i].Index].Mag < objs[ms[i-1].Index].Mag {
+			t.Errorf("%s after %s", ms[i].Label, ms[i-1].Label)
+		}
+	}
+}

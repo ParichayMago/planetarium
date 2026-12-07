@@ -59,6 +59,14 @@ type Sky struct {
 	showFigures   bool
 	showStarNames bool
 	showEcliptic  bool
+	showMessier   bool
+	showField     bool
+	limitOn       bool      // stars fainter than limitMag are not drawn
+	limitMag      float64   // the limiting magnitude for stars
+	faintest      float64   // the faintest star in the catalogue
+	fieldDegs     []float64 // diameters of the field circles in degrees, widest first; none means the default
+	messier       []catalog.Messier
+	messierPos    []messierState // where each of them is now, in step with messier
 	selected      selection
 	nameHits      []textHit         // the names last written on the sky, for clicks
 	genitive      map[string]string // constellation abbreviation to the name used in a designation
@@ -94,7 +102,11 @@ type Sky struct {
 // New returns a sky for the given stars and place. label names the place and
 // loc is the time zone in which the time is displayed.
 func New(stars []catalog.Star, site astro.Site, label string, loc *time.Location, when time.Time) *Sky {
-	s := &Sky{stars: stars, site: site, label: label, loc: loc, view: DefaultView(), grid: true, showFigures: true, showStarNames: true, showEcliptic: true}
+	s := &Sky{stars: stars, site: site, label: label, loc: loc, view: DefaultView(), grid: true, showFigures: true, showStarNames: true, showEcliptic: true, showMessier: true}
+	s.limitMag = DefaultLimitingMagnitude
+	for _, st := range stars {
+		s.faintest = math.Max(s.faintest, st.Mag)
+	}
 	s.ExtendBaseWidget(s)
 	s.setTime(when)
 	return s
@@ -126,6 +138,19 @@ func (s *Sky) SetGrid(on bool) {
 // Grid reports whether the altitude and azimuth grid is shown.
 func (s *Sky) Grid() bool { return s.grid }
 
+// SetInverted turns the picture through 180° about its middle, as a finder
+// without a diagonal shows the sky, or back, and redraws. Where the view is
+// looking and the positions of things on the sky are the same; only how they
+// are drawn changes, and with them the direction on the screen from one thing
+// to another.
+func (s *Sky) SetInverted(on bool) {
+	s.view.Inverted = on
+	s.Refresh()
+}
+
+// Inverted reports whether the picture is turned through 180°.
+func (s *Sky) Inverted() bool { return s.view.Inverted }
+
 // View returns the current viewing direction and field of view.
 func (s *Sky) View() View { return s.view }
 
@@ -153,6 +178,7 @@ func (s *Sky) setTime(t time.Time) {
 	s.setPlanets(jd)
 	s.placeEcliptic(jd, lst)
 	s.placeConstellations()
+	s.placeMessier(jd, lst)
 	s.visible = s.visible[:0]
 	for i, st := range s.stars {
 		alt, az, ok := starAltAz(st, jd, lst, s.site.Lat)
@@ -167,7 +193,13 @@ func (s *Sky) setTime(t time.Time) {
 // refraction, and azimuth in degrees. ok is false when it is below the
 // horizon, give or take horizonSlack.
 func starAltAz(st catalog.Star, jd, lst, lat float64) (alt, az float64, ok bool) {
-	ra, dec := astro.Precess(st.RA, st.Dec, jd)
+	return skyAltAz(st.RA, st.Dec, jd, lst, lat)
+}
+
+// skyAltAz does the same for any point given by its J2000 right ascension and
+// declination in degrees.
+func skyAltAz(raJ2000, decJ2000, jd, lst, lat float64) (alt, az float64, ok bool) {
+	ra, dec := astro.Precess(raJ2000, decJ2000, jd)
 	alt, az = astro.Horizontal(ra, dec, lst, lat)
 	if alt < -1 {
 		return alt, az, false
@@ -186,8 +218,12 @@ func (s *Sky) Dragged(e *fyne.DragEvent) {
 	p := newProjection(s.view, float64(size.Width), float64(size.Height))
 	degPerPx := 180 / math.Pi / p.scale
 	v := s.view
-	v.Az -= float64(e.Dragged.DX) * degPerPx
-	v.Alt += float64(e.Dragged.DY) * degPerPx
+	dx, dy := float64(e.Dragged.DX), float64(e.Dragged.DY)
+	if v.Inverted {
+		dx, dy = -dx, -dy
+	}
+	v.Az -= dx * degPerPx
+	v.Alt += dy * degPerPx
 	s.SetView(v)
 }
 
@@ -335,6 +371,14 @@ func (r *renderer) draw(w, h int) image.Image {
 			drawStar(img, x, y, rad, starBrightness(st.mag)*fade)
 		}
 	}
+	s.drawMessier(img, &p, ml, zoom, pxPerLogical)
+	for _, c := range s.fieldCircles() {
+		drawFigures(img, &p, [][][3]float64{c.line}, c.colour, fieldAlpha)
+	}
+	if g, ok := s.selectedGuide(); ok {
+		// The hop from the guide star to the selected Messier object.
+		drawFigures(img, &p, [][][3]float64{{g.dir, s.messierPos[s.selected.messier].dir}}, guideColour, 0.9)
+	}
 	s.drawPlanets(img, &p, ml, zoom, pxPerLogical)
 	if x, y, rad, ok := s.sunOnScreen(&p, 6*zoom*pxPerLogical); ok {
 		glow := 0.35 + 0.65*smoothstep(-0.3, 15, s.sunApp)
@@ -453,13 +497,25 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	moon.TextSize = 13
 	moon.Move(fyne.NewPos(10, sun.Position().Y+sun.MinSize().Height))
 
+	// The captions in the top corner, with the limiting magnitude's last when
+	// it is on.
+	top := []*canvas.Text{title, when, sun, moon}
+	if text, col, ok := s.limitCaption(); ok {
+		limit := canvas.NewText(text, col)
+		limit.TextSize = 13
+		limit.TextStyle = fyne.TextStyle{Bold: col != color.Color(textCol)}
+		limit.Move(fyne.NewPos(10, moon.Position().Y+moon.MinSize().Height))
+		top = append(top, limit)
+	}
+	last := top[len(top)-1]
+
 	v := s.view
 	facing := canvas.NewText(fmt.Sprintf("Facing %s (%.0f°), altitude %.0f°, field of view %.0f°",
 		CompassName(v.Az), v.Az, v.Alt, v.FOV), textCol)
 	facing.TextSize = 13
 	facing.Move(fyne.NewPos(10, size.Height-facing.MinSize().Height-26))
 
-	hint := canvas.NewText("Drag to look around. Scroll to zoom. Click a star, constellation, planet, the Sun or the Moon to identify it.", textCol)
+	hint := canvas.NewText("Drag to look around. Scroll to zoom. Click a star, constellation, planet, Messier object, the Sun or the Moon to identify it.", textCol)
 	hint.TextSize = 12
 	hint.Move(fyne.NewPos(10, size.Height-hint.MinSize().Height-6))
 
@@ -476,16 +532,26 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	if s.showEcliptic {
 		eclSegs = s.eclipticSegments(&p, size)
 	}
-	taken := append(append([]fyne.CanvasObject(nil), objs...), title, when, sun, moon, facing, hint)
+	taken := append([]fyne.CanvasObject(nil), objs...)
+	for _, t := range top {
+		taken = append(taken, t)
+	}
+	taken = append(taken, facing, hint)
 	taken = append(taken, card...)
 	pl := newPlacer(&p, size, taken, segs)
 	objs = append(objs, r.planetNameObjects(&p, pl)...)
 	objs = append(objs, r.eclipticLabelObjects(&p, pl)...)
+	objs = append(objs, r.fieldLabelObjects(&p, pl)...)
+	guideRing, guideLabel := r.guideObjects(&p, pl)
+	if guideLabel != nil {
+		objs = append(objs, guideLabel)
+	}
 	// Names of stars and constellations keep off the ecliptic's line too.
 	pl.segs = append(pl.segs, eclSegs...)
 	if s.showStarNames {
 		objs = append(objs, r.starNameObjects(&p, pl)...)
 	}
+	objs = append(objs, r.messierNameObjects(&p, pl)...)
 	if s.showFigures {
 		objs = append(objs, r.figureLabelObjects(&p, pl)...)
 	}
@@ -495,21 +561,30 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	if ring != nil {
 		objs = append(objs, ring)
 	}
+	if guideRing != nil {
+		objs = append(objs, guideRing)
+	}
 
 	// By day the corner captions sit on bright sky, so they get a dark
 	// backing to stay readable.
 	if day := daylight(s.sunAlt); day > 0 {
 		backing := color.NRGBA{R: 0x0a, G: 0x10, B: 0x24, A: uint8(0xc0 * day)}
-		top := fyne.NewSize(max(title.MinSize().Width, when.MinSize().Width, sun.MinSize().Width, moon.MinSize().Width)+16,
-			moon.Position().Y+moon.MinSize().Height+2)
+		topWidth := float32(0)
+		for _, t := range top {
+			topWidth = max(topWidth, t.MinSize().Width)
+		}
+		topBox := fyne.NewSize(topWidth+16, last.Position().Y+last.MinSize().Height+2)
 		bottom := fyne.NewSize(max(facing.MinSize().Width, hint.MinSize().Width)+16,
 			hint.MinSize().Height+facing.MinSize().Height+14)
 		objs = append([]fyne.CanvasObject{
-			backingRect(backing, fyne.NewPos(2, 2), top),
+			backingRect(backing, fyne.NewPos(2, 2), topBox),
 			backingRect(backing, fyne.NewPos(2, size.Height-bottom.Height-2), bottom),
 		}, objs...)
 	}
-	return append(objs, title, when, sun, moon, facing, hint)
+	for _, t := range top {
+		objs = append(objs, t)
+	}
+	return append(objs, facing, hint)
 }
 
 func backingRect(c color.NRGBA, pos fyne.Position, size fyne.Size) *canvas.Rectangle {
@@ -542,14 +617,31 @@ func (r *renderer) gridLabelObjects(p *projection) []fyne.CanvasObject {
 	var objs []fyne.CanvasObject
 	var placed []fyne.Position
 	var sizes []fyne.Size
-	for _, l := range gridLabels(gridLines(p, step), w, h) {
+
+	// Labels are chosen for the picture the right way up, where the horizon
+	// is at the bottom, and then turned with it.
+	upright := *p
+	labels := []gridLabel(nil)
+	if p.inverted {
+		upright = p.turned()
+	}
+	labels = gridLabels(gridLines(&upright, step), w, h)
+	for _, l := range labels {
+		if p.inverted {
+			l.x, l.y = w-l.x, h-l.y
+		}
 		txt := canvas.NewText(l.text, gridTextColour(r.sky.sunAlt))
 		txt.TextSize = 12
 		ms := txt.MinSize()
 		pos := fyne.NewPos(float32(l.x)-ms.Width/2, float32(l.y)-ms.Height/2)
-		if l.above {
+		switch {
+		case l.above && p.inverted:
+			pos.Y = float32(l.y) + 2
+		case l.above:
 			pos.Y = float32(l.y) - ms.Height - 2
-		} else {
+		case p.inverted:
+			pos.X = float32(l.x) - ms.Width
+		default:
 			pos.X = float32(l.x)
 		}
 		clash := false
