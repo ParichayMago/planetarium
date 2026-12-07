@@ -93,6 +93,9 @@ func main() {
 	dateEntry.OnSubmitted = func(string) { apply() }
 	timeEntry.OnSubmitted = func(string) { apply() }
 
+	gridCheck := widget.NewCheck("Altitude and azimuth grid", sky.SetGrid)
+	gridCheck.SetChecked(true)
+
 	controls := container.NewVBox(
 		container.NewBorder(nil, nil,
 			widget.NewLabel("Date"), nil, dateEntry),
@@ -101,6 +104,7 @@ func main() {
 		container.NewGridWithColumns(2,
 			widget.NewButton("Show", apply),
 			widget.NewButton("Now", showNow)),
+		gridCheck,
 		status,
 	)
 	w.SetContent(container.NewBorder(nil, controls, nil, nil, sky))

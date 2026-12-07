@@ -23,6 +23,8 @@ var (
 	skyColour    = [3]float64{0x0a, 0x10, 0x24}
 	groundColour = [3]float64{0x0b, 0x0a, 0x09}
 	horizonCol   = [3]float64{0x6a, 0x8f, 0xc8}
+	gridColour   = [3]float64{0x5a, 0x78, 0xb0}
+	gridTextCol  = color.NRGBA{R: 0x86, G: 0xa0, B: 0xd0, A: 0xff}
 	northCol     = color.NRGBA{R: 0xff, G: 0x7a, B: 0x6a, A: 0xff}
 	compassCol   = color.NRGBA{R: 0xd8, G: 0xe4, B: 0xff, A: 0xff}
 	minorCol     = color.NRGBA{R: 0x9a, G: 0xaa, B: 0xcb, A: 0xff}
@@ -46,6 +48,7 @@ type Sky struct {
 	loc   *time.Location // zone the caption shows the time in
 	when  time.Time
 	view  View
+	grid  bool
 
 	visible []visibleStar
 }
@@ -53,7 +56,7 @@ type Sky struct {
 // New returns a sky for the given stars and place. label names the place and
 // loc is the time zone in which the time is displayed.
 func New(stars []catalog.Star, site astro.Site, label string, loc *time.Location, when time.Time) *Sky {
-	s := &Sky{stars: stars, site: site, label: label, loc: loc, view: DefaultView()}
+	s := &Sky{stars: stars, site: site, label: label, loc: loc, view: DefaultView(), grid: true}
 	s.ExtendBaseWidget(s)
 	s.setTime(when)
 	return s
@@ -64,6 +67,15 @@ func (s *Sky) SetTime(t time.Time) {
 	s.setTime(t)
 	s.Refresh()
 }
+
+// SetGrid turns the altitude and azimuth grid on or off and redraws.
+func (s *Sky) SetGrid(on bool) {
+	s.grid = on
+	s.Refresh()
+}
+
+// Grid reports whether the altitude and azimuth grid is shown.
+func (s *Sky) Grid() bool { return s.grid }
 
 // View returns the current viewing direction and field of view.
 func (s *Sky) View() View { return s.view }
@@ -187,6 +199,11 @@ func (r *renderer) draw(w, h int) image.Image {
 		}
 	}
 
+	if s.grid {
+		step := gridStep(s.view.FOV, float64(r.size.Width))
+		drawGrid(img, gridLines(&p, step), gridColour, 0.5)
+	}
+
 	// Stars grow a little as you zoom in, but far more slowly than the sky does.
 	zoom := math.Pow(100/s.view.FOV, 0.25)
 	pxPerLogical := 1.0
@@ -266,6 +283,10 @@ func (r *renderer) labels() []fyne.CanvasObject {
 		objs = append(objs, txt)
 	}
 
+	if s.grid {
+		objs = append(objs, r.gridLabelObjects(&p)...)
+	}
+
 	title := canvas.NewText(s.label, compassCol)
 	title.TextSize = 15
 	title.TextStyle = fyne.TextStyle{Bold: true}
@@ -285,6 +306,43 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	hint.TextSize = 12
 	hint.Move(fyne.NewPos(10, size.Height-hint.MinSize().Height-6))
 	return append(objs, title, when, facing, hint)
+}
+
+// gridLabelObjects writes the degrees on the grid lines, skipping any label
+// that would land on top of one already placed.
+func (r *renderer) gridLabelObjects(p *projection) []fyne.CanvasObject {
+	w, h := float64(r.size.Width), float64(r.size.Height)
+	step := gridStep(r.sky.view.FOV, w)
+	var objs []fyne.CanvasObject
+	var placed []fyne.Position
+	var sizes []fyne.Size
+	for _, l := range gridLabels(gridLines(p, step), w, h) {
+		txt := canvas.NewText(l.text, gridTextCol)
+		txt.TextSize = 12
+		ms := txt.MinSize()
+		pos := fyne.NewPos(float32(l.x)-ms.Width/2, float32(l.y)-ms.Height/2)
+		if l.above {
+			pos.Y = float32(l.y) - ms.Height - 2
+		} else {
+			pos.X = float32(l.x)
+		}
+		clash := false
+		for i, q := range placed {
+			if pos.X < q.X+sizes[i].Width+4 && q.X < pos.X+ms.Width+4 &&
+				pos.Y < q.Y+sizes[i].Height && q.Y < pos.Y+ms.Height {
+				clash = true
+				break
+			}
+		}
+		if clash {
+			continue
+		}
+		placed = append(placed, pos)
+		sizes = append(sizes, ms)
+		txt.Move(pos)
+		objs = append(objs, txt)
+	}
+	return objs
 }
 
 // FormatSite describes a latitude and longitude, e.g. "54.97°N 2.10°W".

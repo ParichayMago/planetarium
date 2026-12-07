@@ -1,7 +1,9 @@
 package skyview
 
 import (
+	"bytes"
 	"fmt"
+	"image"
 	"image/png"
 	"math"
 	"os"
@@ -257,5 +259,124 @@ func TestScrollZoomsTowardPointer(t *testing.T) {
 	x, y, ok := q.project(anchor)
 	if !ok || math.Hypot(x-float64(pos.X), y-float64(pos.Y)) > 1e-6 {
 		t.Errorf("anchor ended at (%.2f, %.2f), want (%v, %v)", x, y, pos.X, pos.Y)
+	}
+}
+
+func TestGridStepShrinksAsYouZoomIn(t *testing.T) {
+	prev := math.Inf(1)
+	for fov := maxFOV; fov >= minFOV; fov -= 4 {
+		s := gridStep(fov, 1000)
+		if s > prev {
+			t.Fatalf("step grew from %g to %g zooming in to fov %g", prev, s, fov)
+		}
+		prev = s
+	}
+	if got := gridStep(100, 1000); got != 15 {
+		t.Errorf("step at fov 100 = %g, want 15", got)
+	}
+	if got := gridStep(8, 1000); got > 2 {
+		t.Errorf("step at fov 8 = %g, want 2 or less", got)
+	}
+}
+
+func TestGridLabelsStayOnTheView(t *testing.T) {
+	// Zoomed on Orion the horizon is far below the window, but labels must
+	// still say how high and which way: altitude and azimuth values near the view.
+	v := View{Az: 120, Alt: 35, FOV: 30}
+	p := newProjection(v, 1000, 700)
+	labels := gridLabels(gridLines(&p, gridStep(v.FOV, 1000)), 1000, 700)
+	have := map[string]bool{}
+	for _, l := range labels {
+		have[l.text] = true
+		if l.x < 0 || l.x > 1000 || l.y < 0 || l.y > 700 {
+			t.Errorf("label %q off the window at (%.0f, %.0f)", l.text, l.x, l.y)
+		}
+	}
+	for _, want := range []string{"30°", "35°", "40°", "115°", "120°", "125°"} {
+		if !have[want] {
+			t.Errorf("missing label %q; have %v", want, have)
+		}
+	}
+}
+
+func TestGridLabelsNotAtZenith(t *testing.T) {
+	v := View{Az: 0, Alt: 90, FOV: 60}
+	p := newProjection(v, 1000, 700)
+	for _, l := range gridLabels(gridLines(&p, gridStep(v.FOV, 1000)), 1000, 700) {
+		if l.text == "N 0°" && math.Hypot(l.x-500, l.y-350) < 20 {
+			t.Errorf("azimuth label %q written on the zenith", l.text)
+		}
+	}
+}
+
+func TestGridLineEndsOnHorizon(t *testing.T) {
+	v := View{Az: 180, Alt: 20, FOV: 100}
+	p := newProjection(v, 1000, 700)
+	for _, l := range gridLines(&p, 15) {
+		if l.isAlt {
+			continue
+		}
+		start := l.pts[0]
+		near(t, "azimuth line starts at the horizon", p.horizonTerm(start.x, start.y), 0, 1e-9)
+	}
+}
+
+func TestWuLineAndClip(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 20, 20))
+	wuLine(img, 2, 10, 17, 10, [3]float64{255, 255, 255}, 1)
+	lit := 0
+	for x := 0; x < 20; x++ {
+		for y := 0; y < 20; y++ {
+			if img.Pix[y*img.Stride+4*x] > 0 {
+				lit++
+				if x < 2 || x > 17 || y < 9 || y > 10 {
+					t.Errorf("stray pixel at (%d, %d)", x, y)
+				}
+			}
+		}
+	}
+	if lit < 15 {
+		t.Errorf("only %d pixels lit", lit)
+	}
+	if _, _, _, _, ok := clipLine(-50, -50, -10, -5, 0, 0, 19, 19); ok {
+		t.Error("segment wholly outside was kept")
+	}
+	x0, y0, x1, y1, ok := clipLine(-10, 10, 100, 10, 0, 0, 19, 19)
+	if !ok || x0 != 0 || math.Abs(x1-19) > 1e-9 || y0 != 10 || y1 != 10 {
+		t.Errorf("clip = %v %v %v %v %v", x0, y0, x1, y1, ok)
+	}
+}
+
+func TestGridToggle(t *testing.T) {
+	s := newTestSky(t)
+	if !s.Grid() {
+		t.Fatal("grid should start on")
+	}
+	img := func() *image.RGBA {
+		r := s.CreateRenderer().(*renderer)
+		r.size = fyne.NewSize(1000, 700)
+		return r.draw(1000, 700).(*image.RGBA)
+	}
+	on := img()
+	s.SetGrid(false)
+	if s.Grid() {
+		t.Fatal("grid should be off")
+	}
+	off := img()
+	if bytes.Equal(on.Pix, off.Pix) {
+		t.Error("switching the grid off changed nothing")
+	}
+}
+
+func TestGridToggleHidesLabels(t *testing.T) {
+	s := newTestSky(t)
+	r := s.CreateRenderer()
+	r.Layout(fyne.NewSize(1000, 700))
+	with := len(r.Objects())
+	s.SetGrid(false)
+	r.Layout(fyne.NewSize(1000, 700))
+	without := len(r.Objects())
+	if with <= without {
+		t.Errorf("objects with grid %d, without %d: labels were not removed", with, without)
 	}
 }
