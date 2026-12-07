@@ -8,6 +8,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/driver/desktop"
 
 	"planetarium/internal/astro"
 	"planetarium/internal/find"
@@ -367,6 +368,100 @@ func TestBestViewLines(t *testing.T) {
 	} {
 		if got := line(c.pk); got != c.want {
 			t.Errorf("got %q\nwant %q", got, c.want)
+		}
+	}
+}
+
+// bestLine finds the card's last line, laid out, and returns its centre.
+func cardLinkCentre(t *testing.T, s *Sky) (x, y float64) {
+	t.Helper()
+	laidOut(s)
+	if s.cardLink == nil {
+		t.Fatalf("the card has no link:\n%s", infoText(s))
+	}
+	b := s.cardLink.box
+	return float64(b.pos.X + b.size.Width/2), float64(b.pos.Y + b.size.Height/2)
+}
+
+func TestClickingTheBestViewTimeShowsTheSkyThen(t *testing.T) {
+	s := newTestSky(t)
+	s.SetView(View{Az: 135, Alt: 40, FOV: 100})
+	s.selected = selection{kind: selPlanet, planet: astro.Jupiter}
+	if alt, _, _ := s.Planet(astro.Jupiter); alt >= 0 {
+		t.Fatalf("Jupiter is up at 21:00")
+	}
+	var gotLabel string
+	var gotTime time.Time
+	s.SetOnJump(func(label string, at time.Time) {
+		gotLabel, gotTime = label, at
+		s.SetTime(at)
+	})
+	x, y := cardLinkCentre(t, s)
+	s.Tapped(&fyne.PointEvent{Position: fyne.NewPos(float32(x), float32(y))})
+
+	want := time.Date(2026, 12, 8, 4, 59, 0, 0, time.UTC)
+	if !gotTime.Equal(want) || gotLabel != "Jupiter at its best" {
+		t.Errorf("jumped to %v as %q, want %v as %q", gotTime, gotLabel, want, "Jupiter at its best")
+	}
+	if !s.Time().Equal(want) {
+		t.Errorf("sky shows %v", s.Time())
+	}
+	if s.Selected() != "Jupiter" {
+		t.Errorf("selected %q after the jump, want Jupiter", s.Selected())
+	}
+	// Jupiter is where the card said it would be: 48.3° up, in the south.
+	alt, az, _ := s.Planet(astro.Jupiter)
+	near(t, "Jupiter's altitude then", alt, 48.3, 0.1)
+	if az < 170 || az > 190 {
+		t.Errorf("Jupiter's azimuth then is %.1f°, want about south", az)
+	}
+	// And the card still reads the same night, with the link still there.
+	if got := infoText(s); !strings.Contains(got, "Best view tonight: 48.3° at Tue 04:59") {
+		t.Errorf("card after the jump:\n%s", got)
+	}
+	laidOut(s)
+	if s.cardLink == nil || !s.cardLink.at.Equal(want) {
+		t.Errorf("link after the jump: %+v", s.cardLink)
+	}
+}
+
+func TestBestViewLinkDefaultsToMovingTheSkyAndIgnoresOtherClicks(t *testing.T) {
+	s := newTestSky(t)
+	s.selected = selection{kind: selPlanet, planet: astro.Saturn}
+	x, y := cardLinkCentre(t, s)
+	b := s.cardLink.box
+	// A click on the card's title is not the link.
+	if s.followLink(float64(b.pos.X), float64(b.pos.Y)-40) {
+		t.Error("followed the link from above it")
+	}
+	if !s.Time().Equal(time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC)) {
+		t.Fatalf("time moved to %v", s.Time())
+	}
+	if !s.followLink(x, y) {
+		t.Fatal("click on the link not followed")
+	}
+	if want := time.Date(2026, 12, 7, 19, 36, 0, 0, time.UTC); !s.Time().Equal(want) {
+		t.Errorf("sky shows %v, want %v", s.Time(), want)
+	}
+	// The pointer is a hand over it and an arrow elsewhere.
+	laidOut(s)
+	s.MouseMoved(&desktop.MouseEvent{PointEvent: fyne.PointEvent{Position: fyne.NewPos(float32(x), float32(y))}})
+	if s.Cursor() != desktop.PointerCursor {
+		t.Error("no hand over the link")
+	}
+	s.MouseMoved(&desktop.MouseEvent{PointEvent: fyne.PointEvent{Position: fyne.NewPos(5, 400)}})
+	if s.Cursor() != desktop.DefaultCursor {
+		t.Error("hand away from the link")
+	}
+}
+
+func TestNoLinkWhenThereIsNoBestViewToGoTo(t *testing.T) {
+	s := newTestSky(t)
+	for _, sel := range []selection{{kind: selMoon}, {kind: selSun}, {kind: selNone}} {
+		s.selected = sel
+		laidOut(s)
+		if s.cardLink != nil {
+			t.Errorf("selection %v has a link:\n%s", sel.kind, infoText(s))
 		}
 	}
 }

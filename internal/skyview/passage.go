@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"fyne.io/fyne/v2/driver/desktop"
+
 	"planetarium/internal/astro"
 	"planetarium/internal/night"
 )
@@ -49,7 +51,7 @@ func (s *Sky) passageInfo() []string {
 	key := fmt.Sprintf("%v %d %v %s", s.selected, start.Unix(), s.site, s.loc)
 	if key != s.passageKey {
 		p := night.ComputePassage(s.when, s.site, s.loc, tr)
-		s.passageKey, s.passageText = key, passageLines(p, s.loc)
+		s.passageKey, s.passageText, s.passagePeak = key, passageLines(p, s.loc), p.Peak
 	}
 	return s.passageText
 }
@@ -133,4 +135,62 @@ func upperFirst(s string) string {
 		return s
 	}
 	return string(s[0]-('a'-'A')) + s[1:]
+}
+
+// bestViewTime is the moment of the selection's best view tonight, which the
+// last line of its card gives. It is false when the card has no such line or
+// the selection never gets above the horizon.
+func (s *Sky) bestViewTime() (time.Time, bool) {
+	if len(s.passageInfo()) == 0 || s.passagePeak.Alt < 0 {
+		return time.Time{}, false
+	}
+	return s.passagePeak.Time, true
+}
+
+// cardLink is the line of the card that takes the clock to a moment when
+// clicked, with where it is on the widget.
+type cardLink struct {
+	box   textBox
+	label string
+	at    time.Time
+}
+
+func (l *cardLink) contains(x, y float64) bool {
+	return l != nil && x >= float64(l.box.pos.X) && x <= float64(l.box.pos.X+l.box.size.Width) &&
+		y >= float64(l.box.pos.Y) && y <= float64(l.box.pos.Y+l.box.size.Height)
+}
+
+// SetOnJump says what to do when a link on the card is clicked: show the
+// moment it names, and say why. Without it the sky just moves its own time.
+func (s *Sky) SetOnJump(fn func(label string, t time.Time)) { s.onJump = fn }
+
+// followLink acts on a click at (x, y) if it is on the card's link, and says
+// whether it was.
+func (s *Sky) followLink(x, y float64) bool {
+	l := s.cardLink
+	if !l.contains(x, y) {
+		return false
+	}
+	if s.onJump != nil {
+		s.onJump(l.label, l.at)
+	} else {
+		s.SetTime(l.at)
+	}
+	return true
+}
+
+// MouseIn, MouseMoved and MouseOut turn the pointer into a hand over the
+// card's link.
+func (s *Sky) MouseIn(e *desktop.MouseEvent) { s.MouseMoved(e) }
+func (s *Sky) MouseMoved(e *desktop.MouseEvent) {
+	s.overLink = s.cardLink.contains(float64(e.Position.X), float64(e.Position.Y))
+}
+func (s *Sky) MouseOut() { s.overLink = false }
+
+// Cursor is a pointing hand over the card's link.
+func (s *Sky) Cursor() desktop.Cursor {
+	if s.overLink {
+		return desktop.PointerCursor
+	}
+	return desktop.DefaultCursor
 }

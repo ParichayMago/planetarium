@@ -42,11 +42,15 @@ var (
 	cardBacking  = color.NRGBA{R: 0x0a, G: 0x10, B: 0x24, A: 0xe6}
 	cardBorder   = color.NRGBA{R: 0x5a, G: 0x78, B: 0xb0, A: 0xff}
 	cardTitleCol = color.NRGBA{R: 0xff, G: 0xf0, B: 0xc0, A: 0xff}
+	linkCol      = color.NRGBA{R: 0x8c, G: 0xc8, B: 0xff, A: 0xff}
 )
 
 // Tapped identifies what was clicked: a star, a constellation (by its name or a
 // line of its figure), the Sun or the Moon is selected and described, and a click on empty sky clears the selection.
 func (s *Sky) Tapped(e *fyne.PointEvent) {
+	if s.followLink(float64(e.Position.X), float64(e.Position.Y)) {
+		return
+	}
 	s.selectAt(float64(e.Position.X), float64(e.Position.Y), s.Size())
 	s.Refresh()
 }
@@ -324,11 +328,15 @@ func (r *renderer) selectionObjects(p *projection) (card []fyne.CanvasObject, ri
 	}
 	var texts []*canvas.Text
 	width, height := float32(0), float32(0)
+	best, linked := s.bestViewTime()
 	for i, l := range lines {
 		col, size := color.Color(textCol), float32(13)
 		style := fyne.TextStyle{}
 		if i == 0 {
 			col, size, style = cardTitleCol, 16, fyne.TextStyle{Bold: true}
+		}
+		if linked && i == len(lines)-1 {
+			col = linkCol
 		}
 		txt := canvas.NewText(l, col)
 		txt.TextSize, txt.TextStyle = size, style
@@ -348,6 +356,19 @@ func (r *renderer) selectionObjects(p *projection) (card []fyne.CanvasObject, ri
 	for _, txt := range texts {
 		txt.Move(fyne.NewPos(pos.X+pad+txt.Position().X, pos.Y+pad+txt.Position().Y))
 		card = append(card, txt)
+	}
+	// The last line is a link when it names a moment: underlined, and a click
+	// on it takes the clock there with this still selected.
+	if linked {
+		txt := texts[len(texts)-1]
+		ms := txt.MinSize()
+		s.cardLink = &cardLink{box: textBox{txt.Position(), ms}, label: lines[0] + " at its best", at: best}
+		y := txt.Position().Y + ms.Height - 3
+		under := canvas.NewLine(linkCol)
+		under.StrokeWidth = 1
+		under.Position1 = fyne.NewPos(txt.Position().X, y)
+		under.Position2 = fyne.NewPos(txt.Position().X+ms.Width, y)
+		card = append(card, under)
 	}
 
 	if x, y, rad, ok := s.selectedOnScreen(p); ok && onScreen(x, y, rad, r.size) {

@@ -15,6 +15,7 @@ import (
 
 	"planetarium/internal/astro"
 	"planetarium/internal/catalog"
+	"planetarium/internal/night"
 )
 
 const faintLimit = 6.5 // magnitude at which stars are barely drawn
@@ -84,6 +85,11 @@ type Sky struct {
 
 	passageKey  string   // what passageText was worked out for
 	passageText []string // rise, transit and set lines for the selection
+	passagePeak night.Peak
+
+	cardLink *cardLink // the clickable line of the card, as last laid out
+	overLink bool      // the pointer is over it
+	onJump   func(label string, t time.Time)
 }
 
 // New returns a sky for the given stars and place. label names the place and
@@ -373,6 +379,7 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	size := r.size
 	var objs []fyne.CanvasObject
 	s.nameHits = nil
+	s.cardLink = nil
 	if size.Width <= 0 {
 		return objs
 	}

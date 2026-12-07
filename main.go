@@ -492,6 +492,9 @@ func main() {
 		nightBox.Objects = objs
 		nightBox.Refresh()
 	}
+	// Clicking the best view on a card takes the clock there and stops it,
+	// with the same thing still selected.
+	sky.SetOnJump(jumpTo)
 	nightButton = widget.NewButton("Night…", func() {
 		if nightBox.Visible() {
 			nightBox.Hide()
