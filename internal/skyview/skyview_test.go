@@ -161,6 +161,7 @@ func TestDragAndScroll(t *testing.T) {
 
 func TestRenderSnapshot(t *testing.T) {
 	s := newTestSky(t)
+	withConstellations(t, s)
 	v := DefaultView()
 	if env := os.Getenv("SKY_VIEW"); env != "" {
 		if _, err := fmt.Sscanf(env, "%g,%g,%g", &v.Az, &v.Alt, &v.FOV); err != nil {

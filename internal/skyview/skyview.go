@@ -52,6 +52,12 @@ type Sky struct {
 
 	visible []visibleStar
 
+	figures      []catalog.Figure
+	names        []catalog.ConstellationName
+	showFigures  bool
+	figureLines  [][][3]float64 // figure polylines as directions, including points below the horizon
+	figureLabels []figureLabel  // most prominent first
+
 	sunDir [3]float64 // unit vector to the Sun as it appears, refracted (east, north, up)
 	sunAlt float64    // true altitude of the Sun's centre, degrees
 	sunApp float64    // altitude of the Sun's centre as it appears, degrees
@@ -68,7 +74,7 @@ type Sky struct {
 // New returns a sky for the given stars and place. label names the place and
 // loc is the time zone in which the time is displayed.
 func New(stars []catalog.Star, site astro.Site, label string, loc *time.Location, when time.Time) *Sky {
-	s := &Sky{stars: stars, site: site, label: label, loc: loc, view: DefaultView(), grid: true}
+	s := &Sky{stars: stars, site: site, label: label, loc: loc, view: DefaultView(), grid: true, showFigures: true}
 	s.ExtendBaseWidget(s)
 	s.setTime(when)
 	return s
@@ -121,6 +127,7 @@ func (s *Sky) setTime(t time.Time) {
 	s.moonApp = astro.ApparentCentre(moonAlt, astro.MoonRadius(moonDist))
 	s.moonDir = direction(s.moonApp, moonAz)
 	s.moonLit, s.moonPhase, s.moonWaxing = astro.MoonPhase(jd)
+	s.placeConstellations()
 	s.visible = s.visible[:0]
 	for _, st := range s.stars {
 		ra, dec := astro.Precess(st.RA, st.Dec, jd)
@@ -259,6 +266,10 @@ func (r *renderer) draw(w, h int) image.Image {
 	if s.grid {
 		step := gridStep(s.view.FOV, float64(r.size.Width))
 		drawGrid(img, gridLines(&p, step), gridCol, lerp(0.5, 0.4, day))
+	}
+
+	if vis := figureVisibility(s.sunAlt); s.showFigures && vis > 0 {
+		drawFigures(img, &p, s.figureLines, figureColour, figureAlpha*vis)
 	}
 
 	// above is how much of the pixel at (px, py) lies above the horizon, with
@@ -415,6 +426,11 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	hint := canvas.NewText("Drag to look around. Scroll to zoom.", textCol)
 	hint.TextSize = 12
 	hint.Move(fyne.NewPos(10, size.Height-hint.MinSize().Height-6))
+
+	if s.showFigures {
+		avoid := append(append([]fyne.CanvasObject(nil), objs...), title, when, sun, moon, facing, hint)
+		objs = append(objs, r.figureLabelObjects(&p, avoid)...)
+	}
 
 	// By day the corner captions sit on bright sky, so they get a dark
 	// backing to stay readable.

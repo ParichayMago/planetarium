@@ -1,0 +1,78 @@
+package catalog
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestParseRealConstellations(t *testing.T) {
+	open := func(name string) *os.File {
+		f, err := os.Open("../../data/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close() })
+		return f
+	}
+	figs, err := ParseFigures(open("constellations.lines.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, err := ParseConstellationNames(open("constellations.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(figs) != 89 || len(names) != 89 {
+		t.Errorf("got %d figures and %d names, want 89 of each", len(figs), len(names))
+	}
+	for _, f := range figs {
+		if len(f.Lines) == 0 {
+			t.Errorf("%s has no lines", f.ID)
+		}
+		for _, l := range f.Lines {
+			for _, p := range l {
+				if p.RA < 0 || p.RA >= 360 || p.Dec < -90 || p.Dec > 90 {
+					t.Errorf("%s: position %+v out of range", f.ID, p)
+				}
+			}
+		}
+	}
+	for _, n := range names {
+		if n.Name == "" || n.Rank < 1 || n.Rank > 3 {
+			t.Errorf("bad name entry %+v", n)
+		}
+	}
+	for _, n := range names {
+		if n.ID == "Ori" {
+			if n.Name != "Orion" || n.Pos.RA != 84 || n.Pos.Dec != 13 {
+				t.Errorf("Orion = %+v", n)
+			}
+			return
+		}
+	}
+	t.Error("no Orion")
+}
+
+func TestParseConstellationsWrapsRightAscension(t *testing.T) {
+	figs, err := ParseFigures(strings.NewReader(`{"features":[{"id":"X","geometry":{"type":"MultiLineString","coordinates":[[[-90,10],[30,-5]]]}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := figs[0].Lines[0]
+	if l[0] != (Position{270, 10}) || l[1] != (Position{30, -5}) {
+		t.Errorf("got %+v", l)
+	}
+}
+
+func TestParseConstellationsRejectsWrongGeometry(t *testing.T) {
+	if _, err := ParseFigures(strings.NewReader(`{"features":[{"id":"X","geometry":{"type":"Point","coordinates":[1,2]}}]}`)); err == nil {
+		t.Error("figures accepted a Point")
+	}
+	if _, err := ParseConstellationNames(strings.NewReader(`{"features":[{"id":"X","properties":{"name":"X"},"geometry":{"type":"MultiLineString","coordinates":[]}}]}`)); err == nil {
+		t.Error("names accepted a MultiLineString")
+	}
+	if _, err := ParseFigures(strings.NewReader(`not json`)); err == nil {
+		t.Error("figures accepted garbage")
+	}
+}

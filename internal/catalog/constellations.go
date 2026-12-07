@@ -1,0 +1,117 @@
+package catalog
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"strconv"
+)
+
+// Position is a point on the sky, J2000, in degrees.
+type Position struct {
+	RA, Dec float64
+}
+
+// Figure is the stick figure of one constellation: polylines joining stars.
+type Figure struct {
+	ID    string
+	Lines [][]Position
+}
+
+// ConstellationName is a constellation's name and where to write it.
+type ConstellationName struct {
+	ID   string
+	Name string
+	Rank int // 1 for the most prominent constellations to 3; lower wins when names collide
+	Pos  Position
+}
+
+type geoFeatures struct {
+	Features []struct {
+		ID         string `json:"id"`
+		Properties struct {
+			Name string `json:"name"`
+			Rank string `json:"rank"`
+		} `json:"properties"`
+		Geometry struct {
+			Type        string          `json:"type"`
+			Coordinates json.RawMessage `json:"coordinates"`
+		} `json:"geometry"`
+	} `json:"features"`
+}
+
+// position converts a GeoJSON [longitude, latitude] pair, where longitude is
+// right ascension from -180 to 180, to a Position.
+func position(c []float64) (Position, error) {
+	if len(c) < 2 {
+		return Position{}, fmt.Errorf("coordinate has %d numbers, want 2", len(c))
+	}
+	return Position{RA: math.Mod(c[0]+360, 360), Dec: c[1]}, nil
+}
+
+// ParseFigures reads constellations.lines.json: one MultiLineString per
+// constellation.
+func ParseFigures(r io.Reader) ([]Figure, error) {
+	var fc geoFeatures
+	if err := json.NewDecoder(r).Decode(&fc); err != nil {
+		return nil, fmt.Errorf("constellation lines: %w", err)
+	}
+	var figs []Figure
+	for _, f := range fc.Features {
+		if f.Geometry.Type != "MultiLineString" {
+			return nil, fmt.Errorf("constellation lines: %s: geometry is %s, want MultiLineString", f.ID, f.Geometry.Type)
+		}
+		var lines [][][]float64
+		if err := json.Unmarshal(f.Geometry.Coordinates, &lines); err != nil {
+			return nil, fmt.Errorf("constellation lines: %s: %w", f.ID, err)
+		}
+		fig := Figure{ID: f.ID}
+		for _, line := range lines {
+			var pl []Position
+			for _, c := range line {
+				p, err := position(c)
+				if err != nil {
+					return nil, fmt.Errorf("constellation lines: %s: %w", f.ID, err)
+				}
+				pl = append(pl, p)
+			}
+			fig.Lines = append(fig.Lines, pl)
+		}
+		figs = append(figs, fig)
+	}
+	return figs, nil
+}
+
+// ParseConstellationNames reads constellations.json: one Point per
+// constellation, where its name is best written.
+func ParseConstellationNames(r io.Reader) ([]ConstellationName, error) {
+	var fc geoFeatures
+	if err := json.NewDecoder(r).Decode(&fc); err != nil {
+		return nil, fmt.Errorf("constellation names: %w", err)
+	}
+	var names []ConstellationName
+	for _, f := range fc.Features {
+		if f.Geometry.Type != "Point" {
+			return nil, fmt.Errorf("constellation names: %s: geometry is %s, want Point", f.ID, f.Geometry.Type)
+		}
+		var c []float64
+		if err := json.Unmarshal(f.Geometry.Coordinates, &c); err != nil {
+			return nil, fmt.Errorf("constellation names: %s: %w", f.ID, err)
+		}
+		pos, err := position(c)
+		if err != nil {
+			return nil, fmt.Errorf("constellation names: %s: %w", f.ID, err)
+		}
+		name := f.Properties.Name
+		if name == "" {
+			return nil, fmt.Errorf("constellation names: %s: no name", f.ID)
+		}
+		rank, err := strconv.Atoi(f.Properties.Rank)
+		if err != nil {
+			rank = 3
+		}
+		names = append(names, ConstellationName{ID: f.ID, Name: name, Rank: rank, Pos: pos})
+	}
+	return names, nil
+}

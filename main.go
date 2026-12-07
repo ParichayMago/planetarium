@@ -29,6 +29,12 @@ import (
 //go:embed data/bsc5.dat
 var bsc5 string
 
+//go:embed data/constellations.lines.json
+var constellationLines string
+
+//go:embed data/constellations.json
+var constellationNames string
+
 // The places the program knows at the start. The first one is where it opens.
 // Longitude is negative west.
 var startPlaces = []place.Place{
@@ -72,6 +78,15 @@ func main() {
 		log.Fatalf("reading star catalogue: %v", err)
 	}
 
+	figures, err := catalog.ParseFigures(strings.NewReader(constellationLines))
+	if err != nil {
+		log.Fatalf("reading constellation lines: %v", err)
+	}
+	names, err := catalog.ParseConstellationNames(strings.NewReader(constellationNames))
+	if err != nil {
+		log.Fatalf("reading constellation names: %v", err)
+	}
+
 	// Saved places live in the user's settings folder. If it can't be found
 	// the program still works; places just aren't remembered.
 	placesPath, pathErr := place.DefaultPath()
@@ -98,6 +113,7 @@ func main() {
 	now := time.Now()
 	site := astro.Site{Lat: here.Lat, Lon: here.Lon}
 	sky := skyview.New(stars, site, placeLabel(here), loc, now)
+	sky.SetConstellations(figures, names)
 
 	// These are only touched on the UI thread. live means the sky follows the
 	// clock. Typing in a time field stops that so the ticker can't overwrite
@@ -360,9 +376,11 @@ func main() {
 
 	gridCheck := widget.NewCheck("Altitude and azimuth grid", sky.SetGrid)
 	gridCheck.SetChecked(true)
+	figureCheck := widget.NewCheck("Constellations", sky.SetFigures)
+	figureCheck.SetChecked(sky.Figures())
 
 	// Time controls fill one row. The place fields stay hidden until asked
-	// for, and the status line shares a row with the grid switch, so the sky
+	// for, and the status line shares a row with the grid and constellation switches, so the sky
 	// gets nearly all of the window.
 	placeRow := container.NewGridWithColumns(4,
 		labelled("Name", nameEntry),
@@ -471,7 +489,7 @@ func main() {
 		refreshNight()
 	})
 
-	statusRow := container.NewBorder(nil, nil, container.NewHBox(placeButton, nightButton), gridCheck, status)
+	statusRow := container.NewBorder(nil, nil, container.NewHBox(placeButton, nightButton), container.NewHBox(figureCheck, gridCheck), status)
 	controls := container.NewVBox(placePanel, nightBox, timeRow, statusRow)
 	w.SetContent(container.NewBorder(nil, controls, nil, nil, sky))
 	w.Resize(fyne.NewSize(1100, 900))
