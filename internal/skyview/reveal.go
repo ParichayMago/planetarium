@@ -185,9 +185,9 @@ func (s *Sky) constellationInfo() []string {
 		lines = append(lines, fmt.Sprintf("Brightest star: %s, magnitude %.2f", name, s.stars[b].Mag))
 	}
 	jd := astro.JulianDate(s.when)
-	ra, dec := astro.Precess(c.Pos.RA, c.Pos.Dec, jd)
+	ra, dec := astro.Precess(c.Centre.RA, c.Centre.Dec, jd)
 	alt, az := astro.Horizontal(ra, dec, astro.LST(jd, s.site.Lon), s.site.Lat)
-	lines = append(lines, fmt.Sprintf("Middle of it: RA %s  Dec %s (J2000)", FormatRA(c.Pos.RA), FormatDec(c.Pos.Dec)),
+	lines = append(lines, fmt.Sprintf("Middle of it: RA %s  Dec %s (J2000)", FormatRA(c.Centre.RA), FormatDec(c.Centre.Dec)),
 		"Middle of it: "+lowerFirst(altAzText(astro.Apparent(alt), az)))
 	if fig := s.figureFor(s.selected.con); fig != nil {
 		up, n := 0, 0

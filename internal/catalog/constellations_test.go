@@ -45,13 +45,29 @@ func TestParseRealConstellations(t *testing.T) {
 	}
 	for _, n := range names {
 		if n.ID == "Ori" {
-			if n.Name != "Orion" || n.Pos.RA != 84 || n.Pos.Dec != 13 {
+			// The name is written at (84°, +13°); the middle of the figure is (83°, +6°).
+			if n.Name != "Orion" || n.Pos.RA != 84 || n.Pos.Dec != 13 || n.Centre.RA != 83 || n.Centre.Dec != 6 {
 				t.Errorf("Orion = %+v", n)
 			}
 			return
 		}
 	}
 	t.Error("no Orion")
+}
+
+func TestConstellationCentreFallsBackToTheNamePoint(t *testing.T) {
+	names, err := ParseConstellationNames(strings.NewReader(`{"features":[
+		{"id":"A","properties":{"name":"A","rank":"1","display":[-90,10,75]},"geometry":{"type":"Point","coordinates":[30,-5]}},
+		{"id":"B","properties":{"name":"B","rank":"1"},"geometry":{"type":"Point","coordinates":[30,-5]}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names[0].Pos != (Position{30, -5}) || names[0].Centre != (Position{270, 10}) {
+		t.Errorf("A = %+v", names[0])
+	}
+	if names[1].Centre != names[1].Pos {
+		t.Errorf("B = %+v, want its centre where its name is", names[1])
+	}
 }
 
 func TestParseConstellationsWrapsRightAscension(t *testing.T) {

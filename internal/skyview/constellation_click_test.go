@@ -8,6 +8,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 
+	"planetarium/internal/astro"
 	"planetarium/internal/find"
 )
 
@@ -210,5 +211,42 @@ func TestClickingTheCardsOwnNameIsNotNeeded(t *testing.T) {
 	s.Deselect()
 	if s.Selected() != "" {
 		t.Error("still open")
+	}
+}
+
+func TestConstellationCardReadsTheFiguresCentreNotTheNamePoint(t *testing.T) {
+	// Orion's name is written at RA 84°, Dec +13°, but the middle of its figure
+	// is at 83°, +6°, and that is what the card's coordinates and altitude give.
+	s := orionNight(t, View{Az: 150, Alt: 50, FOV: 100})
+	ms := find.NewIndex(s.stars, s.names).Search("Orion")
+	if _, ok := s.Reveal(ms[0]); !ok {
+		t.Fatal("no reveal")
+	}
+	text := infoText(s)
+	if want := "Middle of it: RA " + FormatRA(83) + "  Dec " + FormatDec(6) + " (J2000)"; !strings.Contains(text, want) {
+		t.Errorf("card lacks %q:\n%s", want, text)
+	}
+	if strings.Contains(text, FormatRA(84)) || strings.Contains(text, FormatDec(13)) {
+		t.Errorf("card gives the name point:\n%s", text)
+	}
+	jd := astro.JulianDate(s.Time())
+	ra, dec := astro.Precess(83, 6, jd)
+	alt, az := astro.Horizontal(ra, dec, astro.LST(jd, s.site.Lon), s.site.Lat)
+	if want := "Middle of it: " + lowerFirst(altAzText(astro.Apparent(alt), az)); !strings.Contains(text, want) {
+		t.Errorf("card lacks %q:\n%s", want, text)
+	}
+
+	// The name itself stays where the catalogue puts it for reading: the
+	// label's direction is the name point.
+	for _, f := range s.figureLabels {
+		if f.name != "Orion" {
+			continue
+		}
+		ra, dec := astro.Precess(84, 13, jd)
+		alt, az := astro.Horizontal(ra, dec, astro.LST(jd, s.site.Lon), s.site.Lat)
+		want := direction(astro.Apparent(alt), az)
+		for i := range want {
+			near(t, "name direction", f.dir[i], want[i], 1e-9)
+		}
 	}
 }

@@ -23,11 +23,12 @@ type Figure struct {
 type ConstellationName struct {
 	ID       string
 	Name     string
-	English  string // everyday name, e.g. "Hunter" or "Big Dipper"; may equal Name
-	Abbr     string // the three or four letter abbreviation, e.g. "Ori"
-	Genitive string // as used in a star's designation, e.g. "Orionis"
-	Rank     int    // 1 for the most prominent constellations to 3; lower wins when names collide
-	Pos      Position
+	English  string   // everyday name, e.g. "Hunter" or "Big Dipper"; may equal Name
+	Abbr     string   // the three or four letter abbreviation, e.g. "Ori"
+	Genitive string   // as used in a star's designation, e.g. "Orionis"
+	Rank     int      // 1 for the most prominent constellations to 3; lower wins when names collide
+	Pos      Position // where its name is written
+	Centre   Position // the middle of its figure, where it is best shown; Pos if the catalogue gives none
 }
 
 type geoFeatures struct {
@@ -39,6 +40,9 @@ type geoFeatures struct {
 			Desig string `json:"desig"`
 			En    string `json:"en"`
 			Gen   string `json:"gen"`
+			// Display is the right ascension and declination of the middle
+			// of the figure, then a zoom the catalogue suggests.
+			Display []float64 `json:"display"`
 		} `json:"properties"`
 		Geometry struct {
 			Type        string          `json:"type"`
@@ -117,7 +121,13 @@ func ParseConstellationNames(r io.Reader) ([]ConstellationName, error) {
 		if err != nil {
 			rank = 3
 		}
-		names = append(names, ConstellationName{ID: f.ID, Name: name, English: f.Properties.En, Abbr: f.Properties.Desig, Genitive: f.Properties.Gen, Rank: rank, Pos: pos})
+		centre := pos
+		if len(f.Properties.Display) >= 2 {
+			if centre, err = position(f.Properties.Display); err != nil {
+				return nil, fmt.Errorf("constellation names: %s: display: %w", f.ID, err)
+			}
+		}
+		names = append(names, ConstellationName{ID: f.ID, Name: name, English: f.Properties.En, Abbr: f.Properties.Desig, Genitive: f.Properties.Gen, Rank: rank, Pos: pos, Centre: centre})
 	}
 	return names, nil
 }
