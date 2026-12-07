@@ -100,11 +100,16 @@ func equatorial(lon, lat, eps float64) (ra, dec float64) {
 	return ra, dec
 }
 
-// Twilight names how dark the sky is for a given altitude of the Sun's
-// centre in degrees, using the usual limits at 0°, -6°, -12° and -18°.
+// SunsetAlt is the true altitude of the Sun's centre at sunrise and sunset:
+// its radius (16') plus the 34' by which refraction lifts the horizon.
+const SunsetAlt = -0.8333
+
+// Twilight names how dark the sky is for a given true altitude of the Sun's
+// centre in degrees. Day lasts until sunset, then civil, nautical and
+// astronomical twilight end with the centre 6°, 12° and 18° below the horizon.
 func Twilight(sunAlt float64) string {
 	switch {
-	case sunAlt >= 0:
+	case sunAlt >= SunsetAlt:
 		return "day"
 	case sunAlt >= -6:
 		return "civil twilight"

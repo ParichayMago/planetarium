@@ -448,7 +448,7 @@ func main() {
 		}
 		objs := []fyne.CanvasObject{
 			widget.NewLabel("Night of " + n.Start.In(loc).Format(dayFmt) + " to " + n.End.In(loc).Format(dayFmt) +
-				" (" + loc.String() + " time). Sunrise and sunset allow for refraction, as in published tables."),
+				" (" + loc.String() + " time). Sunset, sunrise, moonrise and moonset are when the upper edge meets the horizon."),
 			row("Evening", n.Evening, false),
 			row("Morning", n.Morning, false),
 			row("Moon", n.Moon, true),

@@ -108,11 +108,45 @@ func TestSunAltitudeAtHexham(t *testing.T) {
 
 func TestTwilight(t *testing.T) {
 	for alt, want := range map[float64]string{
-		30: "day", 0: "day", -0.1: "civil twilight", -6: "civil twilight", -6.1: "nautical twilight",
+		30: "day", 0: "day", -0.8: "day", -0.9: "civil twilight", -6: "civil twilight", -6.1: "nautical twilight",
 		-12: "nautical twilight", -15: "astronomical twilight", -18: "astronomical twilight", -18.1: "night", -50: "night",
 	} {
 		if got := Twilight(alt); got != want {
 			t.Errorf("Twilight(%v) = %q, want %q", alt, got, want)
 		}
 	}
+}
+
+func TestRefraction(t *testing.T) {
+	// Meeus: about 34' at apparent altitude 0, which is true altitude -0.57°;
+	// 5.3' at 10°; 1' at 45°; nothing overhead.
+	near(t, "apparent horizon", Apparent(-0.5667), 0, 0.01)
+	near(t, "at 10°", Refraction(10)*60, 5.4, 0.2)
+	near(t, "at 45°", Refraction(45)*60, 1.0, 0.1)
+	near(t, "at 90°", Refraction(90)*60, 0, 0.01)
+	// It only ever lifts, and more the lower the object.
+	prev := math.Inf(1)
+	for h := -1.0; h <= 90; h += 0.25 {
+		r := Refraction(h)
+		if r < 0 || r > prev+1e-12 {
+			t.Fatalf("refraction %v at %v° after %v", r, h, prev)
+		}
+		prev = r
+	}
+	// It fades smoothly out of existence below the horizon.
+	if Refraction(-2) != 0 || Refraction(-5) != 0 {
+		t.Error("refraction well below the horizon")
+	}
+	if d := Refraction(-1.001) - Refraction(-0.999); math.Abs(d) > 0.01 {
+		t.Errorf("refraction jumps by %v at -1°", d)
+	}
+}
+
+func TestSunsetPutsTheUpperEdgeOnTheHorizon(t *testing.T) {
+	// The almanac convention: the Sun's centre is 0.8333° below the horizon
+	// at sunset. With refraction its upper edge should then sit on it.
+	top := ApparentCentre(-0.8333, SunRadius) + SunRadius
+	near(t, "upper edge", top, 0, 0.02)
+	// High up the disc is just lifted by the little refraction there.
+	near(t, "high centre", ApparentCentre(45, SunRadius), 45+Refraction(45), 0.002)
 }

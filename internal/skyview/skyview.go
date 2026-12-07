@@ -52,11 +52,13 @@ type Sky struct {
 
 	visible []visibleStar
 
-	sunDir [3]float64 // unit vector to the Sun (east, north, up)
-	sunAlt float64    // altitude of the Sun's centre, degrees
+	sunDir [3]float64 // unit vector to the Sun as it appears, refracted (east, north, up)
+	sunAlt float64    // true altitude of the Sun's centre, degrees
+	sunApp float64    // altitude of the Sun's centre as it appears, degrees
 
-	moonDir    [3]float64 // unit vector to the Moon as seen from the ground
-	moonAlt    float64    // altitude of the Moon's centre, degrees
+	moonDir    [3]float64 // unit vector to the Moon as it appears: parallax and refraction
+	moonAlt    float64    // true altitude of the Moon's centre from the ground, degrees
+	moonApp    float64    // altitude of the Moon's centre as it appears, degrees
 	moonDist   float64    // km
 	moonLit    float64    // fraction of the disc lit
 	moonPhase  float64    // phase angle, degrees: 0 full, 180 new
@@ -112,14 +114,22 @@ func (s *Sky) setTime(t time.Time) {
 	jd := astro.JulianDate(t)
 	lst := astro.LST(jd, s.site.Lon)
 	sunAlt, sunAz := astro.SunHorizontal(jd, s.site)
-	s.sunAlt, s.sunDir = sunAlt, direction(sunAlt, sunAz)
+	s.sunAlt, s.sunApp = sunAlt, astro.ApparentCentre(sunAlt, astro.SunRadius)
+	s.sunDir = direction(s.sunApp, sunAz)
 	moonAlt, moonAz, moonDist := astro.MoonHorizontal(jd, s.site)
-	s.moonAlt, s.moonDir, s.moonDist = moonAlt, direction(moonAlt, moonAz), moonDist
+	s.moonAlt, s.moonDist = moonAlt, moonDist
+	s.moonApp = astro.ApparentCentre(moonAlt, astro.MoonRadius(moonDist))
+	s.moonDir = direction(s.moonApp, moonAz)
 	s.moonLit, s.moonPhase, s.moonWaxing = astro.MoonPhase(jd)
 	s.visible = s.visible[:0]
 	for _, st := range s.stars {
 		ra, dec := astro.Precess(st.RA, st.Dec, jd)
 		alt, az := astro.Horizontal(ra, dec, lst, s.site.Lat)
+		if alt < -1 {
+			continue
+		}
+		// Refraction lifts a star just below the horizon into view.
+		alt = astro.Apparent(alt)
 		if alt < 0 {
 			continue
 		}
@@ -239,6 +249,12 @@ func (r *renderer) draw(w, h int) image.Image {
 		drawGrid(img, gridLines(&p, step), gridCol, lerp(0.5, 0.4, day))
 	}
 
+	// above is how much of the pixel at (px, py) lies above the horizon, with
+	// the same one-pixel softness as the horizon line.
+	above := func(px, py float64) float64 {
+		return clamp01(0.5 + p.horizonTerm(px, py)*p.scale/4)
+	}
+
 	// Stars grow a little as you zoom in, but far more slowly than the sky does.
 	zoom := math.Pow(100/s.view.FOV, 0.25)
 	pxPerLogical := 1.0
@@ -258,14 +274,12 @@ func (r *renderer) draw(w, h int) image.Image {
 			drawStar(img, x, y, rad, starBrightness(st.mag)*fade)
 		}
 	}
-	if s.sunAlt > -0.3 {
-		if x, y, ok := p.project(s.sunDir); ok {
-			glow := 0.35 + 0.65*smoothstep(-0.3, 15, s.sunAlt)
-			drawSun(img, x, y, 6*zoom*pxPerLogical, glow)
-		}
+	if x, y, rad, ok := s.sunOnScreen(&p, 6*zoom*pxPerLogical); ok {
+		glow := 0.35 + 0.65*smoothstep(-0.3, 15, s.sunApp)
+		drawSun(img, x, y, rad, glow, above)
 	}
 	if m, ok := s.moonOnScreen(&p, moonMinRadius*zoom*pxPerLogical); ok {
-		drawMoon(img, m, s.moonPhase, day)
+		drawMoon(img, m, s.moonPhase, day, above)
 	}
 	return img
 }
@@ -333,14 +347,17 @@ func (r *renderer) labels() []fyne.CanvasObject {
 		objs = append(objs, r.gridLabelObjects(&p)...)
 	}
 
-	if s.sunAlt > -0.3 {
-		if x, y, ok := p.project(s.sunDir); ok && onScreen(x, y, 14, size) {
-			txt := canvas.NewText("Sun", sunLabelCol)
-			txt.TextSize = 14
-			txt.TextStyle = fyne.TextStyle{Bold: true}
-			txt.Move(fyne.NewPos(float32(x)+14, float32(y)-txt.MinSize().Height/2))
-			objs = append(objs, txt)
+	if x, y, rad, ok := s.sunOnScreen(&p, 6*math.Pow(100/s.view.FOV, 0.25)); ok && s.sunApp > -0.3 && onScreen(x, y, rad, size) {
+		txt := canvas.NewText("Sun", sunLabelCol)
+		txt.TextSize = 14
+		txt.TextStyle = fyne.TextStyle{Bold: true}
+		// Above the horizon, not on the ground, when the Sun is setting.
+		ty := y
+		if p.horizonTerm(x, y) < 0 {
+			ty = y - 2*rad - 4
 		}
+		txt.Move(fyne.NewPos(float32(x+rad)+8, float32(ty)-txt.MinSize().Height/2))
+		objs = append(objs, txt)
 	}
 
 	if m, ok := s.moonOnScreen(&p, moonMinRadius*math.Pow(100/s.view.FOV, 0.25)); ok && onScreen(m.x, m.y, m.rad, size) {
@@ -360,11 +377,11 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	when.TextSize = 13
 	when.Move(fyne.NewPos(10, 6+title.MinSize().Height))
 
-	sun := canvas.NewText(sunCaption(s.sunAlt), textCol)
+	sun := canvas.NewText(sunCaption(s.sunApp, s.sunAlt), textCol)
 	sun.TextSize = 13
 	sun.Move(fyne.NewPos(10, when.Position().Y+when.MinSize().Height))
 
-	moon := canvas.NewText(moonCaption(s.moonAlt, s.moonLit, s.moonWaxing), textCol)
+	moon := canvas.NewText(moonCaption(s.moonApp, s.moonLit, s.moonWaxing), textCol)
 	moon.TextSize = 13
 	moon.Move(fyne.NewPos(10, sun.Position().Y+sun.MinSize().Height))
 
@@ -402,12 +419,18 @@ func backingRect(c color.NRGBA, pos fyne.Position, size fyne.Size) *canvas.Recta
 	return r
 }
 
-// sunCaption says how high the Sun is and how dark that makes the sky.
-func sunCaption(alt float64) string {
-	if alt >= 0 {
-		return fmt.Sprintf("Sun %.1f° above the horizon", alt)
+// sunCaption says how high the Sun appears and how dark that makes the sky.
+// app is the altitude of its centre as it appears and trueAlt is its true
+// altitude, which sets the stage of twilight.
+func sunCaption(app, trueAlt float64) string {
+	stage := astro.Twilight(trueAlt)
+	switch {
+	case app >= 0:
+		return fmt.Sprintf("Sun %.1f° above the horizon", app)
+	case stage == "day":
+		return "Sun on the horizon, its upper edge still showing"
 	}
-	return fmt.Sprintf("Sun %.1f° below the horizon: %s", -alt, astro.Twilight(alt))
+	return fmt.Sprintf("Sun %.1f° below the horizon: %s", -app, stage)
 }
 
 // gridLabelObjects writes the degrees on the grid lines, skipping any label

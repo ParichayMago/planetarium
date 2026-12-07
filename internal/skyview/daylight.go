@@ -5,6 +5,8 @@ import (
 	"image/color"
 	"math"
 	"sort"
+
+	"planetarium/internal/astro"
 )
 
 // keyframe ties a Sun altitude (degrees) to how the sky looks then.
@@ -92,9 +94,42 @@ func groundAt(sunAlt float64) [3]float64 {
 // displayed time and place.
 func (s *Sky) SunAltitude() float64 { return s.sunAlt }
 
+// pinTop returns how far down the screen, in pixels, to move a disc drawn at
+// radius rad instead of its true radius trueRad so that, near the horizon,
+// its upper edge stays where the real one is: that edge is what sunrise,
+// sunset, moonrise and moonset are timed by. The shift fades out by 3° up,
+// where a disc is simply centred. alt is the altitude of the centre.
+func pinTop(rad, trueRad, alt float64) float64 {
+	return (rad - trueRad) * clamp01(1-alt/3)
+}
+
+// sunOnScreen places the Sun in the projection p: the centre and radius in
+// pixels, no smaller than minRad. It is false when the Sun is out of the
+// projection or too far below the horizon to show.
+func (s *Sky) sunOnScreen(p *projection, minRad float64) (x, y, rad float64, ok bool) {
+	if s.sunApp <= -astro.SunRadius-0.3 {
+		return 0, 0, 0, false
+	}
+	x, y, ok = p.project(s.sunDir)
+	if !ok {
+		return 0, 0, 0, false
+	}
+	// Pixels per degree here, from a point a little higher up.
+	up := math.Asin(s.sunDir[2])*180/math.Pi + 0.5
+	az := math.Atan2(s.sunDir[0], s.sunDir[1]) * 180 / math.Pi
+	trueRad := 0.0
+	if x2, y2, ok := p.project(direction(up, az)); ok {
+		trueRad = astro.SunRadius * math.Hypot(x2-x, y2-y) / 0.5
+	}
+	rad = math.Max(minRad, trueRad)
+	return x, y + pinTop(rad, trueRad, s.sunApp), rad, true
+}
+
 // drawSun paints the Sun as a pale disc with a glow. It is drawn a little
 // larger than its true half-degree so it can be found at wide fields of view.
-func drawSun(img *image.RGBA, cx, cy, rad, glow float64) {
+// above gives how much of a pixel is above the horizon, so that a setting Sun
+// is cut off by it.
+func drawSun(img *image.RGBA, cx, cy, rad, glow float64, above func(x, y float64) float64) {
 	reach := rad * 6
 	x0, x1 := int(math.Floor(cx-reach)), int(math.Ceil(cx+reach))
 	y0, y1 := int(math.Floor(cy-reach)), int(math.Ceil(cy+reach))
@@ -109,6 +144,7 @@ func drawSun(img *image.RGBA, cx, cy, rad, glow float64) {
 			if cov <= 0 {
 				continue
 			}
+			cov *= above(float64(x)+0.5, float64(y)+0.5)
 			i := y*img.Stride + 4*x
 			for c := 0; c < 3; c++ {
 				old := float64(img.Pix[i+c])

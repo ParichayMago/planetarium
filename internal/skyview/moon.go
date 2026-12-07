@@ -34,7 +34,7 @@ type moonDisc struct {
 // radius to draw it at, in p's pixels. The second result is false when the
 // Moon is below the horizon or out of the projection.
 func (s *Sky) moonOnScreen(p *projection, minRad float64) (moonDisc, bool) {
-	if s.moonAlt <= -s.moonRadiusDeg() {
+	if s.moonApp <= -s.moonRadiusDeg() {
 		return moonDisc{}, false
 	}
 	x, y, ok := p.project(s.moonDir)
@@ -59,7 +59,9 @@ func (s *Sky) moonOnScreen(p *projection, minRad float64) (moonDisc, bool) {
 		if x2, y2, ok := p.project(q); ok {
 			if l := math.Hypot(x2-x, y2-y); l > 1e-9 {
 				d.dx, d.dy = (x2-x)/l, (y2-y)/l
-				d.rad = math.Max(minRad, s.moonRadiusDeg()*l/moonLimb)
+				trueRad := s.moonRadiusDeg() * l / moonLimb
+				d.rad = math.Max(minRad, trueRad)
+				d.y += pinTop(d.rad, trueRad, s.moonApp)
 			}
 		}
 	}
@@ -69,8 +71,9 @@ func (s *Sky) moonOnScreen(p *projection, minRad float64) (moonDisc, bool) {
 // drawMoon paints the Moon as a lit sphere seen with the Sun at phase angle
 // phase (degrees; 0 is full, 180 new), its lit edge towards (dx, dy). The dark
 // part is left faintly visible as earthshine when the sky is dark enough for
-// that to show; day is the daylight measure from daylight().
-func drawMoon(img *image.RGBA, m moonDisc, phase, day float64) {
+// that to show; day is the daylight measure from daylight(). above gives how
+// much of a pixel is above the horizon, so that a setting Moon is cut off by it.
+func drawMoon(img *image.RGBA, m moonDisc, phase, day float64, above func(x, y float64) float64) {
 	sinI, cosI := math.Sincos(phase * math.Pi / 180)
 	earth := 0.3 * (1 - day)
 	reach := m.rad + 1.5
@@ -81,6 +84,10 @@ func drawMoon(img *image.RGBA, m moonDisc, phase, day float64) {
 		for x := max(x0, b.Min.X); x <= min(x1, b.Max.X-1); x++ {
 			ox, oy := float64(x)+0.5-m.x, float64(y)+0.5-m.y
 			cov := math.Min(1, m.rad+0.5-math.Hypot(ox, oy))
+			if cov <= 0 {
+				continue
+			}
+			cov *= above(float64(x)+0.5, float64(y)+0.5)
 			if cov <= 0 {
 				continue
 			}

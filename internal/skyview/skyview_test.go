@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"math"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 
 	"planetarium/internal/astro"
 	"planetarium/internal/catalog"
+	"planetarium/internal/night"
 )
 
 func near(t *testing.T, name string, got, want, tol float64) {
@@ -532,13 +534,17 @@ func TestSunIsDrawnByDayAndNotByNight(t *testing.T) {
 }
 
 func TestSunCaption(t *testing.T) {
-	for alt, want := range map[float64]string{
-		8.46: "Sun 8.5° above the horizon",
-		-3:   "Sun 3.0° below the horizon: civil twilight",
-		-20:  "Sun 20.0° below the horizon: night",
+	for _, c := range []struct {
+		app, trueAlt float64
+		want         string
+	}{
+		{8.46, 8.0, "Sun 8.5° above the horizon"},
+		{-0.2, -0.8, "Sun on the horizon, its upper edge still showing"},
+		{-3, -3.2, "Sun 3.0° below the horizon: civil twilight"},
+		{-20, -20, "Sun 20.0° below the horizon: night"},
 	} {
-		if got := sunCaption(alt); got != want {
-			t.Errorf("sunCaption(%v) = %q, want %q", alt, got, want)
+		if got := sunCaption(c.app, c.trueAlt); got != c.want {
+			t.Errorf("sunCaption(%v, %v) = %q, want %q", c.app, c.trueAlt, got, c.want)
 		}
 	}
 }
@@ -705,6 +711,102 @@ func TestFullMoonIsLitAllOver(t *testing.T) {
 	for _, o := range [][2]float64{{0, 0}, {0.6, 0}, {-0.6, 0}, {0, 0.6}, {0, -0.6}} {
 		if b := brightness(img, m.x+o[0]*m.rad, m.y+o[1]*m.rad); b < 450 {
 			t.Errorf("full Moon at offset %v has brightness %d, want it all lit", o, b)
+		}
+	}
+}
+
+// bodyEdges are checked at the moments the Night list gives for them: the
+// upper edge of the Sun or Moon should be on the drawn horizon.
+func TestListedRiseAndSetPutTheUpperEdgeOnTheHorizon(t *testing.T) {
+	s := newTestSky(t)
+	for _, day := range []int{7, 13, 17, 30} {
+		n := night.Compute(time.Date(2026, 12, day, 14, 0, 0, 0, time.UTC), s.site, time.UTC)
+		for _, e := range append(append([]night.Event{}, n.Evening[:1]...), n.Morning[len(n.Morning)-1:]...) {
+			s.SetTime(e.Time)
+			// Rounded to the minute the Sun can have moved 0.1° either way.
+			if top := s.sunApp + astro.SunRadius; math.Abs(top) > 0.12 {
+				t.Errorf("%d Dec %s %v: Sun's upper edge %.3f° from the horizon", day, e.Name, e.Time.Format("15:04"), top)
+			}
+			if got := sunCaption(s.sunApp, s.sunAlt); e.Name == "Sunset" && s.sunApp < -astro.SunRadius-0.12 {
+				t.Errorf("%d Dec sunset caption %q: Sun well below the horizon", day, got)
+			}
+		}
+		for _, e := range n.Moon {
+			s.SetTime(e.Time)
+			// The Moon moves up to 0.25° a minute against the horizon.
+			if top := s.moonApp + astro.MoonRadius(s.moonDist); math.Abs(top) > 0.2 {
+				t.Errorf("%d Dec %s %v: Moon's upper edge %.3f° from the horizon", day, e.Name, e.Time.Format("15:04"), top)
+			}
+		}
+	}
+}
+
+func TestSunIsDrawnAtTheListedSunsetAndGoneAfter(t *testing.T) {
+	s := newTestSky(t)
+	n := night.Compute(time.Date(2026, 12, 17, 14, 0, 0, 0, time.UTC), s.site, time.UTC)
+	sunset := n.Evening[0].Time
+	s.SetView(View{Az: 220, Alt: 10, FOV: 40})
+	hasLabel := func() bool {
+		r := s.CreateRenderer()
+		r.Layout(fyne.NewSize(1000, 700))
+		for _, o := range r.Objects() {
+			if txt, ok := o.(*canvas.Text); ok && txt.Text == "Sun" {
+				return true
+			}
+		}
+		return false
+	}
+	s.SetTime(sunset.Add(-time.Minute))
+	if !hasLabel() {
+		t.Error("no Sun a minute before the listed sunset")
+	}
+	s.SetTime(sunset)
+	if !hasLabel() {
+		t.Errorf("no Sun at the listed sunset, %v (centre %.2f°)", sunset, s.sunApp)
+	}
+	s.SetTime(sunset.Add(4 * time.Minute))
+	if hasLabel() {
+		t.Error("the Sun is still drawn four minutes after sunset")
+	}
+	if got := sunCaption(s.sunApp, s.sunAlt); !strings.Contains(got, "civil twilight") {
+		t.Errorf("caption four minutes after sunset %q", got)
+	}
+}
+
+func TestStarsJustBelowTheHorizonAreLiftedIntoView(t *testing.T) {
+	// Refraction lifts a star by about half a degree at the horizon: those up
+	// to about 0.5° below it are drawn, just above it, and none lower.
+	s := newTestSky(t)
+	jd := astro.JulianDate(s.when)
+	lst := astro.LST(jd, s.site.Lon)
+	lifted, tooLow := 0, 0
+	for _, st := range s.stars {
+		ra, dec := astro.Precess(st.RA, st.Dec, jd)
+		alt, az := astro.Horizontal(ra, dec, lst, s.site.Lat)
+		d := direction(astro.Apparent(alt), az)
+		shown := false
+		for _, v := range s.visible {
+			if v.dir == d && v.mag == st.Mag {
+				shown = true
+				break
+			}
+		}
+		switch {
+		case alt < 0 && alt > -0.5 && shown:
+			lifted++
+		case alt < -0.7 && shown:
+			tooLow++
+		}
+	}
+	if lifted == 0 {
+		t.Error("no star just below the horizon was lifted into view")
+	}
+	if tooLow != 0 {
+		t.Errorf("%d stars more than 0.7° below the horizon are drawn", tooLow)
+	}
+	for _, v := range s.visible {
+		if v.dir[2] < -1e-9 {
+			t.Fatalf("a star is drawn below the horizon: %v", v.dir)
 		}
 	}
 }

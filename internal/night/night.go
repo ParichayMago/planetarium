@@ -11,12 +11,12 @@ import (
 )
 
 const (
-	// RiseSetAlt is the altitude of the Sun's centre at sunrise and sunset:
-	// its semi-diameter (16') plus the usual allowance for refraction at the
-	// horizon (34'), which is how published tables define them. The sky drawn
-	// by the program has no refraction, so at the time listed the Sun's disc is
-	// about 0.8° below the drawn horizon.
-	RiseSetAlt = -0.8333
+	// RiseSetAlt is the true altitude of the Sun's centre at sunrise and
+	// sunset: its radius (16') plus the usual allowance for refraction at the
+	// horizon (34'), which is how published tables define them. The sky is
+	// drawn with refraction, so at the time listed the Sun's upper edge is on
+	// the horizon.
+	RiseSetAlt = astro.SunsetAlt
 
 	// moonRefraction is the refraction allowance at the horizon, in degrees.
 	// The Moon rises and sets when its upper limb is on the horizon, so its
