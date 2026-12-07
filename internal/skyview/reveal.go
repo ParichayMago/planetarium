@@ -27,8 +27,9 @@ type Reveal struct {
 
 // Reveal turns the view to put what was found in the middle of the window and
 // opens its card. The field of view stays as it is, except that a constellation
-// that wouldn't fit is given room. Something below the horizon is turned to as
-// far as the view can tilt, and the result says it is below.
+// that wouldn't fit is given room. Something that is wholly below the horizon
+// can't be put in the middle, so the view turns to face the way it lies, at the
+// usual height, and the result says it is below.
 func (s *Sky) Reveal(m find.Match) (Reveal, bool) {
 	var dir [3]float64
 	r := Reveal{Label: m.Label}
@@ -87,14 +88,22 @@ func (s *Sky) Reveal(m find.Match) (Reveal, bool) {
 		default:
 			r.Vis = Partly
 		}
-		v.FOV = math.Max(v.FOV, s.fovToFit(fig, dir))
+		if r.Vis != Below {
+			v.FOV = math.Max(v.FOV, s.fovToFit(fig, dir))
+		}
 		s.selected = selection{kind: selConstellation, con: m.Index, bright: s.brightestIn(s.names[m.Index].Abbr)}
 	default:
 		return Reveal{}, false
 	}
 	r.Alt = math.Asin(math.Max(-1, math.Min(1, dir[2]))) * 180 / math.Pi
 	v.Az = math.Atan2(dir[0], dir[1]) * 180 / math.Pi
-	v.Alt = r.Alt
+	if r.Vis == Below {
+		// There is nothing to centre on down there; face its way with the
+		// horizon where it usually sits.
+		v.Alt = DefaultView().Alt
+	} else {
+		v.Alt = r.Alt
+	}
 	s.view = v.Clamped()
 	s.Refresh()
 	return r, true

@@ -68,13 +68,55 @@ func TestRevealBelowTheHorizonSaysSo(t *testing.T) {
 	if !strings.Contains(infoText(s), "below the horizon") {
 		t.Errorf("card doesn't say it is below the horizon:\n%s", infoText(s))
 	}
-	// The view is turned its way as far as it can tilt.
+	// The view faces its way with the horizon where it usually sits.
 	a := s.altAz(t, 2061)
 	if d := math.Abs(math.Mod(s.View().Az-a[1]+540, 360) - 180); d > 0.01 {
 		t.Errorf("view az %.2f, star az %.2f", s.View().Az, a[1])
 	}
-	if s.View().Alt < minAlt-1e-9 {
-		t.Errorf("view altitude %v is below the limit", s.View().Alt)
+	if s.View().Alt != DefaultView().Alt {
+		t.Errorf("view altitude %v, want %v", s.View().Alt, DefaultView().Alt)
+	}
+}
+
+func TestRevealOfSomethingFarBelowKeepsTheHorizonInPlace(t *testing.T) {
+	// Antares at 21:00 is about 50° below the horizon from Hexham.
+	s := newTestSky(t)
+	withConstellations(t, s)
+	s.SetTime(time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC))
+	s.SetView(View{Az: 10, Alt: 70, FOV: 80})
+	hr, _ := properStar(t, s, "Antares")
+	if a := s.altAz(t, hr); a[0] > -45 {
+		t.Fatalf("Antares at %.1f°: not far enough down for this test", a[0])
+	}
+	r := reveal(t, s, "Antares")
+	if r.Vis != Below {
+		t.Fatalf("%+v", r)
+	}
+	v := s.View()
+	a := s.altAz(t, hr)
+	if v.Alt != DefaultView().Alt || v.FOV != 80 {
+		t.Errorf("view %+v: want altitude %v and the field of view kept", v, DefaultView().Alt)
+	}
+	if d := math.Abs(math.Mod(v.Az-a[1]+540, 360) - 180); d > 0.01 {
+		t.Errorf("facing %.2f, Antares lies %.2f", v.Az, a[1])
+	}
+	// The horizon is where it is in the opening view, so the ground fills no
+	// more of the window than it does there.
+	groundRows := func(v View) int {
+		p := newProjection(v, 1000, 700)
+		n := 0
+		for y := 0.0; y < 700; y++ {
+			if p.horizonTerm(500, y) < 0 {
+				n++
+			}
+		}
+		return n
+	}
+	if got, want := groundRows(v), groundRows(View{Az: v.Az, Alt: DefaultView().Alt, FOV: 80}); got != want || got > 350 {
+		t.Errorf("ground fills %d rows at the middle, want %d and under half the window", got, want)
+	}
+	if s.Selected() != "Antares" || !strings.Contains(infoText(s), "below the horizon") {
+		t.Errorf("card:\n%s", infoText(s))
 	}
 }
 
