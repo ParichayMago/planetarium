@@ -76,8 +76,8 @@ func (r *renderer) starNameObjects(p *projection, pl *placer) []fyne.CanvasObjec
 		txt.TextSize = 12
 		ms := txt.MinSize()
 		tw, th := float64(ms.Width), float64(ms.Height)
-		gap := float64(StarRadius(c.st.mag))*zoom + 3
-		d := gap * 0.7
+		gap := float64(StarRadius(c.st.mag))*zoom + selectionGap
+		d := gap * 0.75
 
 		// Places round the star, most wanted first; a line through the text
 		// counts against a place like several steps down the list.

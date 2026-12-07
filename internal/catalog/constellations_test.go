@@ -76,3 +76,38 @@ func TestParseConstellationsRejectsWrongGeometry(t *testing.T) {
 		t.Error("figures accepted garbage")
 	}
 }
+
+func TestEveryDesignationHasAConstellationName(t *testing.T) {
+	open := func(name string) *os.File {
+		f, err := os.Open("../../data/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close() })
+		return f
+	}
+	names, err := ParseConstellationNames(open("constellations.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := map[string]string{}
+	for _, n := range names {
+		gen[n.Abbr] = n.Genitive
+	}
+	if gen["Ori"] != "Orionis" || gen["CMa"] != "Canis Majoris" {
+		t.Errorf("genitives: Ori %q, CMa %q", gen["Ori"], gen["CMa"])
+	}
+	stars, err := Parse(open("bsc5.dat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := map[string]bool{}
+	for _, s := range stars {
+		if s.Con != "" && gen[s.Con] == "" {
+			missing[s.Con] = true
+		}
+	}
+	if len(missing) > 0 {
+		t.Errorf("constellations with no name: %v", missing)
+	}
+}

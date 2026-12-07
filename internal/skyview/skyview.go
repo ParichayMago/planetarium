@@ -36,6 +36,7 @@ type visibleStar struct {
 	dir    [3]float64 // unit vector (east, north, up)
 	mag    float64
 	proper string // proper name, if it has one
+	star   int    // index in the Sky's stars
 }
 
 // Sky is a widget showing the stars above the horizon for a site and time.
@@ -57,20 +58,24 @@ type Sky struct {
 	names         []catalog.ConstellationName
 	showFigures   bool
 	showStarNames bool
-	figureLines   [][][3]float64 // figure polylines as directions, including points below the horizon
-	figureLabels  []figureLabel  // most prominent first
+	selected      selection
+	genitive      map[string]string // constellation abbreviation to the name used in a designation
+	figureLines   [][][3]float64    // figure polylines as directions, including points below the horizon
+	figureLabels  []figureLabel     // most prominent first
 
-	sunDir [3]float64 // unit vector to the Sun as it appears, refracted (east, north, up)
-	sunAlt float64    // true altitude of the Sun's centre, degrees
-	sunApp float64    // altitude of the Sun's centre as it appears, degrees
+	sunDir        [3]float64 // unit vector to the Sun as it appears, refracted (east, north, up)
+	sunRA, sunDec float64    // right ascension and declination of the Sun of date, degrees
+	sunAlt        float64    // true altitude of the Sun's centre, degrees
+	sunApp        float64    // altitude of the Sun's centre as it appears, degrees
 
-	moonDir    [3]float64 // unit vector to the Moon as it appears: parallax and refraction
-	moonAlt    float64    // true altitude of the Moon's centre from the ground, degrees
-	moonApp    float64    // altitude of the Moon's centre as it appears, degrees
-	moonDist   float64    // km
-	moonLit    float64    // fraction of the disc lit
-	moonPhase  float64    // phase angle, degrees: 0 full, 180 new
-	moonWaxing bool
+	moonDir         [3]float64 // unit vector to the Moon as it appears: parallax and refraction
+	moonAlt         float64    // true altitude of the Moon's centre from the ground, degrees
+	moonApp         float64    // altitude of the Moon's centre as it appears, degrees
+	moonRA, moonDec float64    // as seen from the ground, of date, degrees
+	moonDist        float64    // km
+	moonLit         float64    // fraction of the disc lit
+	moonPhase       float64    // phase angle, degrees: 0 full, 180 new
+	moonWaxing      bool
 }
 
 // New returns a sky for the given stars and place. label names the place and
@@ -124,26 +129,37 @@ func (s *Sky) setTime(t time.Time) {
 	sunAlt, sunAz := astro.SunHorizontal(jd, s.site)
 	s.sunAlt, s.sunApp = sunAlt, astro.ApparentCentre(sunAlt, astro.SunRadius)
 	s.sunDir = direction(s.sunApp, sunAz)
+	s.sunRA, s.sunDec = astro.Sun(jd)
 	moonAlt, moonAz, moonDist := astro.MoonHorizontal(jd, s.site)
 	s.moonAlt, s.moonDist = moonAlt, moonDist
 	s.moonApp = astro.ApparentCentre(moonAlt, astro.MoonRadius(moonDist))
 	s.moonDir = direction(s.moonApp, moonAz)
 	s.moonLit, s.moonPhase, s.moonWaxing = astro.MoonPhase(jd)
+	moonRA, moonDec, _ := astro.MoonEquatorial(jd)
+	s.moonRA, s.moonDec = astro.Topocentric(moonRA, moonDec, moonDist, lst, s.site.Lat)
 	s.placeConstellations()
 	s.visible = s.visible[:0]
-	for _, st := range s.stars {
-		ra, dec := astro.Precess(st.RA, st.Dec, jd)
-		alt, az := astro.Horizontal(ra, dec, lst, s.site.Lat)
-		if alt < -1 {
+	for i, st := range s.stars {
+		alt, az, ok := starAltAz(st, jd, lst, s.site.Lat)
+		if !ok {
 			continue
 		}
-		// Refraction lifts a star just below the horizon into view.
-		alt = astro.Apparent(alt)
-		if alt < 0 {
-			continue
-		}
-		s.visible = append(s.visible, visibleStar{dir: direction(alt, az), mag: st.Mag, proper: st.Proper})
+		s.visible = append(s.visible, visibleStar{dir: direction(alt, az), mag: st.Mag, proper: st.Proper, star: i})
 	}
+}
+
+// starAltAz returns where a star appears in the sky: its altitude, with
+// refraction, and azimuth in degrees. ok is false when it is below the
+// horizon.
+func starAltAz(st catalog.Star, jd, lst, lat float64) (alt, az float64, ok bool) {
+	ra, dec := astro.Precess(st.RA, st.Dec, jd)
+	alt, az = astro.Horizontal(ra, dec, lst, lat)
+	if alt < -1 {
+		return alt, az, false
+	}
+	// Refraction lifts a star just below the horizon into view.
+	alt = astro.Apparent(alt)
+	return alt, az, alt >= 0
 }
 
 // Dragged turns the view as if the sky were grabbed and pulled.
@@ -421,9 +437,11 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	facing.TextSize = 13
 	facing.Move(fyne.NewPos(10, size.Height-facing.MinSize().Height-26))
 
-	hint := canvas.NewText("Drag to look around. Scroll to zoom.", textCol)
+	hint := canvas.NewText("Drag to look around. Scroll to zoom. Click a star, the Sun or the Moon to identify it.", textCol)
 	hint.TextSize = 12
 	hint.Move(fyne.NewPos(10, size.Height-hint.MinSize().Height-6))
+
+	card, ring := r.selectionObjects(&p)
 
 	// Star names are placed first and the constellation names work round them.
 	// Both keep off the text already there and the names off the figures' lines.
@@ -433,6 +451,7 @@ func (r *renderer) labels() []fyne.CanvasObject {
 			segs = visibleFigureSegments(&p, s.figureLines, size)
 		}
 		taken := append(append([]fyne.CanvasObject(nil), objs...), title, when, sun, moon, facing, hint)
+		taken = append(taken, card...)
 		pl := newPlacer(&p, size, taken, segs)
 		if s.showStarNames {
 			objs = append(objs, r.starNameObjects(&p, pl)...)
@@ -440,6 +459,11 @@ func (r *renderer) labels() []fyne.CanvasObject {
 		if s.showFigures {
 			objs = append(objs, r.figureLabelObjects(&p, pl)...)
 		}
+	}
+
+	objs = append(objs, card...)
+	if ring != nil {
+		objs = append(objs, ring)
 	}
 
 	// By day the corner captions sit on bright sky, so they get a dark

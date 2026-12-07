@@ -32,8 +32,11 @@ const (
 func newPlacer(p *projection, size fyne.Size, objs []fyne.CanvasObject, segs []pixelSeg) *placer {
 	pl := &placer{p: p, w: float64(size.Width), h: float64(size.Height), segs: segs}
 	for _, o := range objs {
-		if t, ok := o.(*canvas.Text); ok {
-			pl.add(t)
+		switch o := o.(type) {
+		case *canvas.Text:
+			pl.add(o)
+		case *canvas.Rectangle:
+			pl.text = append(pl.text, textBox{o.Position(), o.Size()})
 		}
 	}
 	return pl

@@ -186,6 +186,13 @@ func TestRenderSnapshot(t *testing.T) {
 		}
 		s.SetTime(when)
 	}
+	if env := os.Getenv("SKY_CLICK"); env != "" {
+		var x, y float64
+		if _, err := fmt.Sscanf(env, "%g,%g", &x, &y); err != nil {
+			t.Fatal(err)
+		}
+		s.selectAt(x, y, fyne.NewSize(1000, 700))
+	}
 	img := software.Render(container.NewGridWrap(fyne.NewSize(1000, 700), s), test.Theme())
 	if img.Bounds().Dx() == 0 {
 		t.Fatal("empty render")

@@ -21,18 +21,22 @@ type Figure struct {
 
 // ConstellationName is a constellation's name and where to write it.
 type ConstellationName struct {
-	ID   string
-	Name string
-	Rank int // 1 for the most prominent constellations to 3; lower wins when names collide
-	Pos  Position
+	ID       string
+	Name     string
+	Abbr     string // the three or four letter abbreviation, e.g. "Ori"
+	Genitive string // as used in a star's designation, e.g. "Orionis"
+	Rank     int    // 1 for the most prominent constellations to 3; lower wins when names collide
+	Pos      Position
 }
 
 type geoFeatures struct {
 	Features []struct {
 		ID         string `json:"id"`
 		Properties struct {
-			Name string `json:"name"`
-			Rank string `json:"rank"`
+			Name  string `json:"name"`
+			Rank  string `json:"rank"`
+			Desig string `json:"desig"`
+			Gen   string `json:"gen"`
 		} `json:"properties"`
 		Geometry struct {
 			Type        string          `json:"type"`
@@ -111,7 +115,7 @@ func ParseConstellationNames(r io.Reader) ([]ConstellationName, error) {
 		if err != nil {
 			rank = 3
 		}
-		names = append(names, ConstellationName{ID: f.ID, Name: name, Rank: rank, Pos: pos})
+		names = append(names, ConstellationName{ID: f.ID, Name: name, Abbr: f.Properties.Desig, Genitive: f.Properties.Gen, Rank: rank, Pos: pos})
 	}
 	return names, nil
 }

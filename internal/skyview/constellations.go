@@ -37,6 +37,10 @@ type figureLabel struct {
 // SetConstellations gives the sky the constellation figures and names to draw.
 func (s *Sky) SetConstellations(figures []catalog.Figure, names []catalog.ConstellationName) {
 	s.figures, s.names = figures, names
+	s.genitive = map[string]string{}
+	for _, n := range names {
+		s.genitive[n.Abbr] = n.Genitive
+	}
 	s.placeConstellations()
 	s.Refresh()
 }
