@@ -42,8 +42,8 @@ var (
 	cardTitleCol = color.NRGBA{R: 0xff, G: 0xf0, B: 0xc0, A: 0xff}
 )
 
-// Tapped identifies what was clicked: a star, the Sun or the Moon is selected
-// and described, and a click on empty sky clears the selection.
+// Tapped identifies what was clicked: a star, a constellation (by its name or a
+// line of its figure), the Sun or the Moon is selected and described, and a click on empty sky clears the selection.
 func (s *Sky) Tapped(e *fyne.PointEvent) {
 	s.selectAt(float64(e.Position.X), float64(e.Position.Y), s.Size())
 	s.Refresh()
@@ -75,6 +75,13 @@ func (s *Sky) pick(x, y float64, size fyne.Size) selection {
 	if sx, sy, rad, ok := s.sunOnScreen(&p, 6*zoom); ok && math.Hypot(x-sx, y-sy) <= rad+slack {
 		return selection{kind: selSun}
 	}
+	// A name written on the sky is what it names, before any star beside it.
+	for _, h := range s.nameHits {
+		if x >= float64(h.box.pos.X)-2 && x <= float64(h.box.pos.X+h.box.size.Width)+2 &&
+			y >= float64(h.box.pos.Y)-2 && y <= float64(h.box.pos.Y+h.box.size.Height)+2 {
+			return s.completed(h.sel)
+		}
+	}
 	sunLimit := frame(s.sunAlt).starLimit
 	ml := newMoonlight(s.moonDir, s.moonApp, s.moonPhase, s.sunAlt)
 	best, bestD := -1, math.Inf(1)
@@ -89,10 +96,46 @@ func (s *Sky) pick(x, y float64, size fyne.Size) selection {
 			best, bestD = i, d
 		}
 	}
-	if best < 0 {
-		return selection{}
+	if best >= 0 {
+		return selection{kind: selStar, star: s.visible[best].star}
 	}
-	return selection{kind: selStar, star: s.visible[best].star}
+	// Failing a star, a line of a constellation's figure.
+	if s.showFigures && figureVisibility(s.sunAlt) > 0 {
+		near, nearD := -1, float64(figureHitRadius)
+		for i := range s.figureLabels {
+			figureSegments(&p, s.figureLabels[i].lines, func(x0, y0, x1, y1 float64) {
+				if d := distToSegment(x, y, x0, y0, x1, y1); d <= nearD {
+					near, nearD = i, d
+				}
+			})
+		}
+		if near >= 0 {
+			return s.completed(selection{kind: selConstellation, con: s.figureLabels[near].index})
+		}
+	}
+	return selection{}
+}
+
+// figureHitRadius is how close, in pixels, a click must be to a line of a
+// figure to pick its constellation.
+const figureHitRadius = 6
+
+// completed fills in what a selection needs that isn't known from the click.
+func (s *Sky) completed(sel selection) selection {
+	if sel.kind == selConstellation {
+		sel.bright = s.brightestIn(s.names[sel.con].Abbr)
+	}
+	return sel
+}
+
+// distToSegment is how far (px, py) is from the segment (x0, y0) to (x1, y1).
+func distToSegment(px, py, x0, y0, x1, y1 float64) float64 {
+	dx, dy := x1-x0, y1-y0
+	t := 0.0
+	if l := dx*dx + dy*dy; l > 0 {
+		t = math.Max(0, math.Min(1, ((px-x0)*dx+(py-y0)*dy)/l))
+	}
+	return math.Hypot(px-(x0+t*dx), py-(y0+t*dy))
 }
 
 // Selected returns the name of what is selected: a proper name or designation

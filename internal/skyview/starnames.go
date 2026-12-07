@@ -105,7 +105,7 @@ func (r *renderer) starNameObjects(p *projection, pl *placer) []fyne.CanvasObjec
 			continue
 		}
 		txt.Move(fyne.NewPos(float32(spots[bestI][0]), float32(spots[bestI][1])))
-		pl.add(txt)
+		pl.addName(txt, selection{kind: selStar, star: c.st.star})
 		objs = append(objs, txt)
 	}
 	return objs

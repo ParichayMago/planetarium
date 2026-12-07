@@ -59,6 +59,7 @@ type Sky struct {
 	showFigures   bool
 	showStarNames bool
 	selected      selection
+	nameHits      []textHit         // the names last written on the sky, for clicks
 	genitive      map[string]string // constellation abbreviation to the name used in a designation
 	figureLines   [][][3]float64    // figure polylines as directions, including points below the horizon
 	figureLabels  []figureLabel     // most prominent first
@@ -357,6 +358,7 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	s := r.sky
 	size := r.size
 	var objs []fyne.CanvasObject
+	s.nameHits = nil
 	if size.Width <= 0 {
 		return objs
 	}
@@ -437,7 +439,7 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	facing.TextSize = 13
 	facing.Move(fyne.NewPos(10, size.Height-facing.MinSize().Height-26))
 
-	hint := canvas.NewText("Drag to look around. Scroll to zoom. Click a star, the Sun or the Moon to identify it.", textCol)
+	hint := canvas.NewText("Drag to look around. Scroll to zoom. Click a star, constellation, the Sun or the Moon to identify it.", textCol)
 	hint.TextSize = 12
 	hint.Move(fyne.NewPos(10, size.Height-hint.MinSize().Height-6))
 
@@ -459,6 +461,7 @@ func (r *renderer) labels() []fyne.CanvasObject {
 		if s.showFigures {
 			objs = append(objs, r.figureLabelObjects(&p, pl)...)
 		}
+		s.nameHits = pl.hits
 	}
 
 	objs = append(objs, card...)

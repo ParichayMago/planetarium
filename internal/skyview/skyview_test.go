@@ -200,6 +200,7 @@ func TestRenderSnapshot(t *testing.T) {
 		if _, err := fmt.Sscanf(env, "%g,%g", &x, &y); err != nil {
 			t.Fatal(err)
 		}
+		s.CreateRenderer().Layout(fyne.NewSize(1000, 700)) // places the names, which can be clicked
 		s.selectAt(x, y, fyne.NewSize(1000, 700))
 	}
 	img := software.Render(container.NewGridWrap(fyne.NewSize(1000, 700), s), test.Theme())

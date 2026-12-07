@@ -91,7 +91,7 @@ func (s *Sky) Reveal(m find.Match) (Reveal, bool) {
 		if r.Vis != Below {
 			v.FOV = math.Max(v.FOV, s.fovToFit(fig, dir))
 		}
-		s.selected = selection{kind: selConstellation, con: m.Index, bright: s.brightestIn(s.names[m.Index].Abbr)}
+		s.selected = s.completed(selection{kind: selConstellation, con: m.Index})
 	default:
 		return Reveal{}, false
 	}

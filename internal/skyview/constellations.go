@@ -275,7 +275,7 @@ func (r *renderer) figureLabelObjects(p *projection, pl *placer) []fyne.CanvasOb
 			continue
 		}
 		txt.Move(fyne.NewPos(float32(bestX), float32(bestY)))
-		pl.add(txt)
+		pl.addName(txt, selection{kind: selConstellation, con: f.label.index})
 		objs = append(objs, txt)
 	}
 	return objs

@@ -15,6 +15,13 @@ type placer struct {
 	w, h float64
 	text []textBox
 	segs []pixelSeg // figure lines text should keep off
+	hits []textHit  // names written, with what a click on each selects
+}
+
+// textHit is the box of a name written on the sky and what it names.
+type textHit struct {
+	box textBox
+	sel selection
 }
 
 type textBox struct {
@@ -40,6 +47,12 @@ func newPlacer(p *projection, size fyne.Size, objs []fyne.CanvasObject, segs []p
 		}
 	}
 	return pl
+}
+
+// addName takes the place a name occupies, remembering what it names.
+func (pl *placer) addName(t *canvas.Text, sel selection) {
+	pl.add(t)
+	pl.hits = append(pl.hits, textHit{textBox{t.Position(), t.MinSize()}, sel})
 }
 
 // add takes the place a text object occupies.
