@@ -217,3 +217,32 @@ func TestPeakWithNoSunsetOrNoTwilightUsesWhatThereIs(t *testing.T) {
 		t.Errorf("polar day: dark %v to %v, want the whole night %v to %v", p.DarkStart, p.DarkEnd, p.Start, p.End)
 	}
 }
+
+func TestPeakIsLookedForOnlyInTheSpanGiven(t *testing.T) {
+	when := time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC)
+	tr := fixedStar(120, 0) // RA 8h, transits in the small hours
+	whole := ComputePassage(when, hexham, time.UTC, tr)
+
+	from, to := time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC), time.Date(2026, 12, 8, 0, 30, 0, 0, time.UTC)
+	p := ComputePassageIn(when, hexham, time.UTC, tr, from, to)
+	if !p.DarkStart.Equal(from) || !p.DarkEnd.Equal(to) {
+		t.Errorf("span %v to %v, want %v to %v", p.DarkStart, p.DarkEnd, from, to)
+	}
+	if p.Peak.Where != AtEnd || !p.Peak.Time.Equal(to) {
+		t.Errorf("peak %+v, want the end of the span, still rising", p.Peak)
+	}
+	if p.Peak.Alt >= whole.Peak.Alt {
+		t.Errorf("peak %.1f° in the span is not lower than %.1f° over the night", p.Peak.Alt, whole.Peak.Alt)
+	}
+	if len(p.Rises) != len(whole.Rises) || len(p.Transits) != len(whole.Transits) {
+		t.Error("rises and transits depend on the span")
+	}
+
+	// A span with nothing in it, or outside the night, falls back to the night.
+	for _, span := range [][2]time.Time{{to, from}, {from, from}} {
+		q := ComputePassageIn(when, hexham, time.UTC, tr, span[0], span[1])
+		if q.DarkEnd.Sub(q.DarkStart) != 24*time.Hour {
+			t.Errorf("empty span gave %v to %v", q.DarkStart, q.DarkEnd)
+		}
+	}
+}

@@ -67,6 +67,25 @@ const passageStep = 4 * time.Minute
 // night that t belongs to (noon to noon in loc), for an observer at site.
 func ComputePassage(t time.Time, site astro.Site, loc *time.Location, tr Track) Passage {
 	start, end := Window(t, loc)
+	from, to := darkSpan(t, site, loc, start, end)
+	return computePassage(t, site, loc, tr, from, to)
+}
+
+// ComputePassageIn is ComputePassage with the Peak looked for between from and
+// to instead of between dusk and dawn: the stretch of the night the observer
+// will actually be out. The span is held to the night, noon to noon; if it is
+// empty once held there, the whole of it is used.
+func ComputePassageIn(t time.Time, site astro.Site, loc *time.Location, tr Track, from, to time.Time) Passage {
+	start, end := Window(t, loc)
+	from, to = clamp(from, start, end), clamp(to, start, end)
+	if !to.After(from) {
+		from, to = start, end
+	}
+	return computePassage(t, site, loc, tr, from, to)
+}
+
+func computePassage(t time.Time, site astro.Site, loc *time.Location, tr Track, from, to time.Time) Passage {
+	start, end := Window(t, loc)
 	p := Passage{Start: start, End: end}
 
 	var times []time.Time
@@ -101,7 +120,7 @@ func ComputePassage(t time.Time, site astro.Site, loc *time.Location, tr Track) 
 		margin[i], hour[i] = samples[i].margin, samples[i].hour
 	}
 	p.UpAtStart = margin[0] >= 0
-	p.DarkStart, p.DarkEnd = darkSpan(t, site, loc, start, end)
+	p.DarkStart, p.DarkEnd = from, to
 	p.Peak = peak(p.DarkStart, p.DarkEnd, func(t time.Time) float64 { return at(t).apparent })
 
 	for i := 0; i+1 < len(times); i++ {

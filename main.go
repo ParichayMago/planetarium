@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +26,7 @@ import (
 	"planetarium/internal/find"
 	"planetarium/internal/night"
 	"planetarium/internal/place"
+	"planetarium/internal/plan"
 	"planetarium/internal/settings"
 	"planetarium/internal/skyview"
 	"planetarium/internal/timeinput"
@@ -74,6 +78,20 @@ const defaultSpeed = 600
 
 func labelled(name string, w fyne.CanvasObject) fyne.CanvasObject {
 	return container.NewBorder(nil, nil, widget.NewLabel(name), nil, w)
+}
+
+// exportPath is where a PDF called name goes: the Documents folder if
+// there is one, otherwise the home folder.
+func exportPath(name string) (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(home, "Documents")
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		dir = home
+	}
+	return filepath.Join(dir, name), nil
 }
 
 func placeLabel(p place.Place) string {
@@ -130,10 +148,31 @@ func main() {
 	} else {
 		loadWarning = strings.TrimSpace(loadWarning + " " + settingsPathErr.Error() + ". Finder settings won't be remembered.")
 	}
+	// The observing plan made last time: the targets on tonight's list, the
+	// window and the place it was made for. The place comes back only with a
+	// list; without one the program opens on Hexham as always.
+	planPath, planPathErr := plan.DefaultPath()
+	savedPlan := plan.Plan{}
+	if planPathErr == nil {
+		var warning string
+		savedPlan, warning = plan.Load(planPath)
+		if warning != "" {
+			loadWarning = strings.TrimSpace(loadWarning + " " + warning)
+		}
+	} else {
+		loadWarning = strings.TrimSpace(loadWarning + " " + planPathErr.Error() + ". Your observing list won't be remembered.")
+	}
 	here := startPlaces[0]
 	for _, p := range places {
 		if strings.EqualFold(p.Name, here.Name) {
 			here = p // opens on Hexham, as last saved
+		}
+	}
+	if len(savedPlan.Targets) > 0 && savedPlan.Place != "" {
+		for _, p := range places {
+			if strings.EqualFold(p.Name, savedPlan.Place) {
+				here = p
+			}
 		}
 	}
 	loc, err := here.Location()
@@ -150,6 +189,9 @@ func main() {
 	sky.SetConstellations(figures, names)
 	sky.SetMessier(messier)
 	sky.ApplySettings(saved)
+	if missing := sky.ApplyPlan(savedPlan); missing > 0 {
+		loadWarning = strings.TrimSpace(fmt.Sprintf("%s %d target(s) in your saved observing list aren't in the catalogues and were left out.", loadWarning, missing))
+	}
 	index := find.NewIndex(stars, names)
 	index.SetMessier(messier)
 
@@ -165,11 +207,24 @@ func main() {
 	status := widget.NewLabel("")
 
 	// show draws t and keeps the clock at the same moment.
-	var refreshNight func()
+	var refreshNight, refreshTonight func()
+	// savePlan keeps the list, the window and the place for the next run.
+	currentPlace := here.Name
+	savePlan := func() {
+		if planPathErr != nil {
+			return
+		}
+		p := sky.Plan()
+		p.Place = currentPlace
+		if err := plan.Save(planPath, p); err != nil {
+			status.SetText(status.Text + " (Couldn't save your observing list: " + err.Error() + ".)")
+		}
+	}
 	show := func(t time.Time) {
 		clk.Set(t)
 		sky.SetTime(t)
 		refreshNight()
+		refreshTonight()
 	}
 
 	// Time controls.
@@ -270,9 +325,11 @@ func main() {
 		}
 		loc = newLoc
 		site = astro.Site{Lat: p.Lat, Lon: p.Lon}
+		currentPlace = p.Name
 		sky.SetPlace(site, placeLabel(p), loc)
 		fillTime(sky.Time())
 		refreshNight()
+		refreshTonight()
 		if live {
 			status.SetText("Showing the sky now from " + p.Name + ". " + zoneNote())
 		} else if clk.Running() {
@@ -280,6 +337,7 @@ func main() {
 		} else {
 			status.SetText("Showing " + p.Name + " at " + sky.Time().In(loc).Format(captionTime) + ".")
 		}
+		savePlan()
 	}
 	setPlace := func() {
 		p, err := place.Parse(nameEntry.Text, latEntry.Text, lonEntry.Text, zoneEntry.Text)
@@ -629,6 +687,169 @@ func main() {
 		refreshNight()
 	})
 
+	// Tonight's list: the targets picked with the card's Add to tonight
+	// button, each with when it rises and sets and when it is best placed in
+	// the night shown, at the place set. Like the night list it is rebuilt only
+	// when the night, the place, the zone or the list changes.
+	tonightBox := container.NewVBox()
+	var tonightKey string
+	windowFrom, windowTo := widget.NewEntry(), widget.NewEntry()
+	windowFrom.SetPlaceHolder("HH:MM")
+	windowTo.SetPlaceHolder("HH:MM")
+	var tonightButton *widget.Button
+	var tonightPanel *fyne.Container
+	tonightLabel := func() string {
+		if n := sky.TonightCount(); n > 0 {
+			return fmt.Sprintf("Tonight (%d)…", n)
+		}
+		return "Tonight…"
+	}
+	refreshTonight = func() {
+		if !tonightPanel.Visible() {
+			return
+		}
+		start, _ := night.Window(sky.Time(), loc)
+		win, windowed := sky.ObservingWindow()
+		key := fmt.Sprintf("%d %v %s %v %v", start.Unix(), site, loc, windowed, win)
+		if key == tonightKey {
+			return
+		}
+		tonightKey = key
+		list := sky.Tonight()
+		const dayFmt = "Mon 2 Jan"
+		bold := func(text string) *widget.Label {
+			return widget.NewLabelWithStyle(text, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+		}
+		objs := []fyne.CanvasObject{}
+		if len(list.Rows) == 0 {
+			objs = append(objs, widget.NewLabel("Nothing is on tonight's list yet. Click a star, planet, Messier object or the Moon and press Add to tonight on its card."))
+		} else {
+			header := "Tonight's list for " + skyview.FormatSite(site) + ": night of " + list.Start.In(loc).Format(dayFmt) +
+				" (" + loc.String() + " time), in the order of their best views. "
+			if list.Windowed {
+				header += "Best views are within your window, " + list.From.In(loc).Format("15:04") + " to " + list.To.In(loc).Format("Mon 15:04") + "."
+			} else {
+				header += "Best views are between dusk and dawn, " + list.From.In(loc).Format("15:04") + " to " + list.To.In(loc).Format("Mon 15:04") + ": set a window if you won't be out that long."
+			}
+			headerLabel := widget.NewLabel(header)
+			headerLabel.Wrapping = fyne.TextWrapWord // so a long line doesn't widen the window
+			objs = append(objs, headerLabel)
+		}
+		for _, r := range list.Rows {
+			r := r
+			var best fyne.CanvasObject
+			if r.Up {
+				best = widget.NewButton("Best "+r.Best, func() {
+					sky.SelectTonight(r.ID)
+					jumpTo(r.Name+" at its best", r.BestAt)
+				})
+			} else {
+				best = widget.NewLabel(r.Best)
+			}
+			remove := widget.NewButton("Remove", func() { sky.RemoveTonight(r.ID) })
+			text := r.Detail + ". " + r.Moves + "."
+			if r.Moon != "" {
+				text += "\n" + r.Moon + "."
+			}
+			detail := widget.NewLabel(text)
+			detail.Truncation = fyne.TextTruncateEllipsis
+			lines := detail
+			objs = append(objs, container.NewBorder(nil, nil, bold(r.Name), container.NewHBox(best, remove), lines))
+		}
+		tonightBox.Objects = objs
+		tonightBox.Refresh()
+	}
+	if w, ok := sky.ObservingWindow(); ok {
+		windowFrom.SetText(w.FromText())
+		windowTo.SetText(w.ToText())
+	}
+	sky.SetOnTonight(func(added bool, name string) {
+		tonightKey = ""
+		refreshTonight()
+		if !tonightPanel.Visible() {
+			tonightButton.SetText(tonightLabel())
+		}
+		if added {
+			status.SetText(fmt.Sprintf("Added %s to tonight's list (%d). Press Tonight… to see when each is best.", name, sky.TonightCount()))
+		} else {
+			status.SetText(fmt.Sprintf("Took %s off tonight's list (%d left).", name, sky.TonightCount()))
+		}
+		savePlan()
+	})
+	// The window the observer will be out, as times of day: the best views are
+	// looked for in it on whatever night is shown. Left empty it is dusk to dawn.
+	applyWindow := func() {
+		if strings.TrimSpace(windowFrom.Text) == "" && strings.TrimSpace(windowTo.Text) == "" {
+			sky.ClearWindow()
+			status.SetText("Best views are looked for between dusk and dawn.")
+		} else {
+			w, err := skyview.ParseWindow(windowFrom.Text, windowTo.Text)
+			if err != nil {
+				status.SetText(err.Error())
+				return
+			}
+			sky.SetWindow(w)
+			status.SetText("Best views are looked for between " + w.FromText() + " and " + w.ToText() + ", whichever night is shown.")
+		}
+		tonightKey = ""
+		refreshTonight()
+		savePlan()
+	}
+	// Export writes the list as a PDF to print, into the Documents folder (or
+	// the home folder if there is none), and opens it in the viewer.
+	exportPDF := func() {
+		list := sky.Tonight()
+		if len(list.Rows) == 0 {
+			status.SetText("Nothing is on tonight's list yet, so there is nothing to export.")
+			return
+		}
+		pdf, err := list.PDF(loc)
+		if err != nil {
+			status.SetText("Couldn't lay out the page: " + err.Error())
+			return
+		}
+		path, err := exportPath(list.PDFName())
+		if err != nil {
+			status.SetText("Couldn't find a folder to save the PDF in: " + err.Error())
+			return
+		}
+		if err := os.WriteFile(path, pdf, 0o644); err != nil {
+			status.SetText("Couldn't save the PDF: " + err.Error())
+			return
+		}
+		if err := a.OpenURL(&url.URL{Scheme: "file", Path: path}); err != nil {
+			status.SetText("Saved " + path + ". Open it in a PDF viewer to print it.")
+			return
+		}
+		status.SetText("Saved " + path + " and opened it.")
+	}
+	windowFrom.OnSubmitted = func(string) { applyWindow() }
+	windowTo.OnSubmitted = func(string) { applyWindow() }
+	windowRow := container.NewHBox(
+		widget.NewLabelWithStyle("Observing window", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		sized(80, windowFrom), widget.NewLabel("to"), sized(80, windowTo),
+		widget.NewButton("Set window", applyWindow),
+		widget.NewButton("Dusk to dawn", func() {
+			windowFrom.SetText("")
+			windowTo.SetText("")
+			applyWindow()
+		}),
+		widget.NewLabel("24-hour, e.g. 21:00 to 00:30"),
+		widget.NewButton("Export PDF…", exportPDF))
+	tonightPanel = container.NewVBox(windowRow, tonightBox)
+	tonightPanel.Hide()
+	tonightButton = widget.NewButton(tonightLabel(), func() {
+		if tonightPanel.Visible() {
+			tonightPanel.Hide()
+			tonightButton.SetText(tonightLabel())
+			return
+		}
+		tonightPanel.Show()
+		tonightButton.SetText("Hide tonight")
+		tonightKey = ""
+		refreshTonight()
+	})
+
 	// Finding things by name: a star's proper name, Bayer letter or Flamsteed
 	// number, an HR number, a constellation, a Messier object, a planet, the
 	// Sun or the Moon.
@@ -664,7 +885,7 @@ func main() {
 		status.SetText(msg)
 	}
 	searchEntry.OnSubmitted = func(string) { doFind() }
-	searchRow := container.NewBorder(nil, nil, container.NewHBox(placeButton, nightButton), widget.NewButton("Find", doFind), searchEntry)
+	searchRow := container.NewBorder(nil, nil, container.NewHBox(placeButton, nightButton, tonightButton), widget.NewButton("Find", doFind), searchEntry)
 
 	statusRow := container.NewBorder(nil, nil, nil, container.NewHBox(messierCheck, starNameCheck, figureCheck, eclipticCheck, gridCheck), status)
 	// A finder without a diagonal shows the sky turned through 180°. Positions
@@ -686,7 +907,7 @@ func main() {
 		limitCheck, sized(70, limitEntry),
 		fieldCheck, sized(110, fieldEntry), widget.NewLabel("°"),
 		invertCheck)
-	controls := container.NewVBox(placePanel, nightBox, timeRow, searchRow, numberRow, statusRow)
+	controls := container.NewVBox(placePanel, nightBox, tonightPanel, timeRow, searchRow, numberRow, statusRow)
 	w.SetContent(container.NewBorder(nil, controls, nil, nil, sky))
 	w.Resize(fyne.NewSize(1100, 900))
 

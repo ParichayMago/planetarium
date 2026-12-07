@@ -97,6 +97,10 @@ type Sky struct {
 	cardLinkBoxes []*cardLink // the clickable lines of the card, as last laid out
 	overLink      bool        // the pointer is over one
 	onJump        func(label string, t time.Time)
+
+	window    *Window                       // when the observer will be out; nil means dusk to dawn
+	tonight   []selection                   // the targets picked for the night, in the order they were added
+	onTonight func(added bool, name string) // told when the list changes
 }
 
 // New returns a sky for the given stars and place. label names the place and

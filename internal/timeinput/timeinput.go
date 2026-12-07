@@ -26,3 +26,13 @@ func Parse(date, clock string, loc *time.Location) (time.Time, error) {
 	}
 	return t, nil
 }
+
+// ParseClock reads a time of day as HH:MM (24-hour) and returns its hour and
+// minute.
+func ParseClock(clock string) (hour, minute int, err error) {
+	c, err := time.Parse("15:04", strings.TrimSpace(clock))
+	if err != nil {
+		return 0, 0, fmt.Errorf("time %q: use HH:MM in 24-hour form, e.g. 21:00", strings.TrimSpace(clock))
+	}
+	return c.Hour(), c.Minute(), nil
+}

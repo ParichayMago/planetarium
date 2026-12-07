@@ -45,6 +45,14 @@ var (
 	cardBorder   = color.NRGBA{R: 0x5a, G: 0x78, B: 0xb0, A: 0xff}
 	cardTitleCol = color.NRGBA{R: 0xff, G: 0xf0, B: 0xc0, A: 0xff}
 	linkCol      = color.NRGBA{R: 0x8c, G: 0xc8, B: 0xff, A: 0xff}
+	buttonFill   = color.NRGBA{R: 0x1c, G: 0x2c, B: 0x58, A: 0xff}
+)
+
+// The card's list button: the space round its words, and above it.
+const (
+	buttonPadX = 10
+	buttonPadY = 3
+	buttonGap  = 8
 )
 
 // linkSuffix says what a link takes the clock to, after the name of the thing.
@@ -362,6 +370,18 @@ func (r *renderer) selectionObjects(p *projection) (card []fyne.CanvasObject, ri
 		width, height = max(width, ms.Width), height+ms.Height
 		texts = append(texts, txt)
 	}
+	// The list button sits under the lines, as wide as its words need.
+	textsHeight := height
+	var action *canvas.Text
+	var actionSize fyne.Size
+	if words := s.TonightAction(); words != "" {
+		action = canvas.NewText(words, cardTitleCol)
+		action.TextSize = 13
+		ms := action.MinSize()
+		actionSize = fyne.NewSize(ms.Width+2*buttonPadX, ms.Height+2*buttonPadY)
+		width = max(width, actionSize.Width)
+		height += buttonGap + actionSize.Height
+	}
 	const pad = 8
 	pos := fyne.NewPos(r.size.Width-width-2*pad-8, 8)
 	back := canvas.NewRectangle(cardBacking)
@@ -389,6 +409,18 @@ func (r *renderer) selectionObjects(p *projection) (card []fyne.CanvasObject, ri
 		under.Position1 = fyne.NewPos(txt.Position().X, y)
 		under.Position2 = fyne.NewPos(txt.Position().X+ms.Width, y)
 		card = append(card, under)
+	}
+
+	if action != nil {
+		at := fyne.NewPos(pos.X+pad, pos.Y+pad+textsHeight+buttonGap)
+		btn := canvas.NewRectangle(buttonFill)
+		btn.CornerRadius = 4
+		btn.StrokeColor, btn.StrokeWidth = linkCol, 1
+		btn.Move(at)
+		btn.Resize(actionSize)
+		action.Move(fyne.NewPos(at.X+buttonPadX, at.Y+buttonPadY))
+		card = append(card, btn, action)
+		s.cardLinkBoxes = append(s.cardLinkBoxes, &cardLink{box: textBox{at, actionSize}, label: action.Text, kind: linkTonight})
 	}
 
 	if x, y, rad, ok := s.selectedOnScreen(p); ok && onScreen(x, y, rad, r.size) {

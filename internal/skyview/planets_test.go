@@ -617,7 +617,7 @@ func TestEveryListedRiseAndSetIsOnTheHorizonAndDrawn(t *testing.T) {
 						laidOut(s)
 					}
 					l := s.cardLinkBoxes[i]
-					if l.kind == linkBest {
+					if l.kind == linkBest || l.kind == linkTonight {
 						continue
 					}
 					at := s.when

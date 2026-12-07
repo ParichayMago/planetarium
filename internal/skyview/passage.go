@@ -14,16 +14,19 @@ import (
 
 // track says where the selected star, planet or Moon is at any moment, for
 // working out when it rises and sets. It is false for anything else.
-func (s *Sky) track() (night.Track, bool) {
-	switch s.selected.kind {
+func (s *Sky) track() (night.Track, bool) { return s.trackOf(s.selected) }
+
+// trackOf is track for any selection.
+func (s *Sky) trackOf(sel selection) (night.Track, bool) {
+	switch sel.kind {
 	case selStar:
-		st := s.stars[s.selected.star]
+		st := s.stars[sel.star]
 		return night.Track{Position: func(jd float64) (float64, float64, float64) {
 			ra, dec := astro.Precess(st.RA, st.Dec, jd)
 			return ra, dec, 0
 		}}, true
 	case selMessier:
-		if i := s.selected.messier; i >= 0 && i < len(s.messier) {
+		if i := sel.messier; i >= 0 && i < len(s.messier) {
 			m := s.messier[i]
 			return night.Track{Position: func(jd float64) (float64, float64, float64) {
 				ra, dec := astro.Precess(m.Pos.RA, m.Pos.Dec, jd)
@@ -31,7 +34,7 @@ func (s *Sky) track() (night.Track, bool) {
 			}}, true
 		}
 	case selPlanet:
-		pl := s.selected.planet
+		pl := sel.planet
 		return night.Track{Position: func(jd float64) (float64, float64, float64) {
 			st := astro.PlanetPosition(pl, jd)
 			return st.RA, st.Dec, 0
@@ -69,9 +72,10 @@ func (s *Sky) passageInfo() []string {
 type linkKind int
 
 const (
-	linkBest linkKind = iota // show the sky at the best view
-	linkRise                 // show the sky at a rising, facing the horizon where it comes up
-	linkSet                  // the same at a setting
+	linkBest    linkKind = iota // show the sky at the best view
+	linkRise                    // show the sky at a rising, facing the horizon where it comes up
+	linkSet                     // the same at a setting
+	linkTonight                 // add the selection to tonight's list, or take it off
 )
 
 // passageLink marks a line of a passage as one that takes the clock to a moment.
@@ -89,16 +93,23 @@ func passageLines(p night.Passage, loc *time.Location) []string {
 	return lines
 }
 
-// passageContent is passageLines with the lines that name a moment to go to.
-func passageContent(p night.Passage, loc *time.Location) ([]string, []passageLink) {
+// passageClock writes a time of the night p covers as it is in the lists: the
+// clock time in loc, with the weekday when it falls after the night's evening.
+func passageClock(p night.Passage, loc *time.Location) func(time.Time) string {
 	evening := p.Start.In(loc)
-	clock := func(t time.Time) string {
+	return func(t time.Time) string {
 		lt := t.In(loc)
 		if y, m, d := lt.Date(); y != evening.Year() || m != evening.Month() || d != evening.Day() {
 			return lt.Format("Mon 15:04")
 		}
 		return lt.Format("15:04")
 	}
+}
+
+// passageContent is passageLines with the lines that name a moment to go to.
+func passageContent(p night.Passage, loc *time.Location) ([]string, []passageLink) {
+	evening := p.Start.In(loc)
+	clock := passageClock(p, loc)
 	lines := []string{"Night of " + evening.Format("Mon 2 Jan") + " (noon to noon)"}
 	var links []passageLink
 
@@ -212,6 +223,10 @@ func (s *Sky) followLink(x, y float64) bool {
 	l := s.linkAt(x, y)
 	if l == nil {
 		return false
+	}
+	if l.kind == linkTonight {
+		s.ToggleTonight()
+		return true
 	}
 	if l.kind != linkBest {
 		s.faceHorizonAt(l.at)
