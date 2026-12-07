@@ -105,11 +105,13 @@ func (s *Sky) Dragged(e *fyne.DragEvent) {
 
 func (s *Sky) DragEnd() {}
 
-// Scrolled zooms in when the wheel turns away from the user.
+// Scrolled zooms in when the wheel turns away from the user, keeping the sky
+// under the pointer where it is.
 func (s *Sky) Scrolled(e *fyne.ScrollEvent) {
-	v := s.view
-	v.FOV *= math.Exp(-float64(e.Scrolled.DY) * 0.0065)
-	s.SetView(v)
+	size := s.Size()
+	fov := math.Max(minFOV, math.Min(maxFOV, s.view.FOV*math.Exp(-float64(e.Scrolled.DY)*0.0065)))
+	s.SetView(ZoomAbout(s.view, fov, float64(e.Position.X), float64(e.Position.Y),
+		float64(size.Width), float64(size.Height)))
 }
 
 // StarRadius returns the dot radius in logical pixels for a visual magnitude

@@ -178,3 +178,84 @@ func TestRenderSnapshot(t *testing.T) {
 		}
 	}
 }
+
+// reachable reports whether some view with no roll can put the sky now under
+// the pointer back under it at the new field of view. Near the zenith with a
+// very wide field it can't, and ZoomAbout then gets as close as it can.
+func reachable(v View, fov, px, py, w, h float64) bool {
+	before := newProjection(v, w, h)
+	anchor := before.unproject(px, py)
+	v.FOV = fov
+	after := newProjection(v, w, h)
+	x, y := (px-after.cx)/after.scale, (after.cy-py)/after.scale
+	d := 4 + x*x + y*y
+	return math.Abs(anchor[2]) <= math.Hypot(4*y/d, (4-x*x-y*y)/d)
+}
+
+func TestZoomAboutKeepsPointerDirection(t *testing.T) {
+	const w, h = 1000.0, 700.0
+	views := []View{
+		{Az: 180, Alt: 22, FOV: 100},
+		{Az: 110, Alt: 8, FOV: 70},
+		{Az: 350, Alt: 45, FOV: 40},
+		{Az: 20, Alt: 70, FOV: 120},
+	}
+	pointers := [][2]float64{{500, 350}, {120, 90}, {900, 600}, {50, 650}, {700, 40}}
+	skipped := 0
+	for _, v := range views {
+		for _, ptr := range pointers {
+			for _, fov := range []float64{v.FOV * 0.5, v.FOV * 0.85, v.FOV * 1.2} {
+				before := newProjection(v, w, h)
+				want := before.unproject(ptr[0], ptr[1])
+				got := ZoomAbout(v, fov, ptr[0], ptr[1], w, h)
+				near(t, "fov", got.FOV, fov, 1e-9)
+				if got.Alt >= maxAlt-1e-9 || got.Alt <= minAlt+1e-9 || !reachable(v, fov, ptr[0], ptr[1], w, h) {
+					skipped++
+					continue // tilt limit reached: the anchor can't be held exactly
+				}
+				after := newProjection(got, w, h)
+				x, y, ok := after.project(want)
+				if !ok {
+					t.Errorf("view %+v pointer %v fov %.1f: anchor not visible", v, ptr, fov)
+					continue
+				}
+				if math.Hypot(x-ptr[0], y-ptr[1]) > 1e-6 {
+					t.Errorf("view %+v pointer %v fov %.1f: anchor moved to (%.3f, %.3f)", v, ptr, fov, x, y)
+				}
+			}
+		}
+	}
+	if skipped > 6 {
+		t.Errorf("%d of 60 cases skipped as unreachable; the test is too weak", skipped)
+	}
+}
+
+func TestZoomAboutCentreKeepsDirection(t *testing.T) {
+	v := View{Az: 133, Alt: 31, FOV: 90}
+	got := ZoomAbout(v, 45, 500, 350, 1000, 700)
+	near(t, "az", got.Az, v.Az, 1e-6)
+	near(t, "alt", got.Alt, v.Alt, 1e-6)
+}
+
+func TestScrollZoomsTowardPointer(t *testing.T) {
+	s := newTestSky(t)
+	s.Resize(fyne.NewSize(1000, 700))
+	s.SetView(View{Az: 110, Alt: 20, FOV: 80})
+	pos := fyne.NewPos(250, 300) // left of centre, above it
+	p := newProjection(s.View(), 1000, 700)
+	anchor := p.unproject(float64(pos.X), float64(pos.Y))
+	for i := 0; i < 6; i++ {
+		s.Scrolled(&fyne.ScrollEvent{
+			PointEvent: fyne.PointEvent{Position: pos},
+			Scrolled:   fyne.NewDelta(0, 25),
+		})
+	}
+	if s.View().FOV >= 80*0.5 {
+		t.Fatalf("fov %.1f after six notches, expected well under 40", s.View().FOV)
+	}
+	q := newProjection(s.View(), 1000, 700)
+	x, y, ok := q.project(anchor)
+	if !ok || math.Hypot(x-float64(pos.X), y-float64(pos.Y)) > 1e-6 {
+		t.Errorf("anchor ended at (%.2f, %.2f), want (%v, %v)", x, y, pos.X, pos.Y)
+	}
+}

@@ -102,3 +102,69 @@ func (p *projection) horizonTerm(px, py float64) float64 {
 	y := (p.cy - py) / p.scale
 	return 4*p.cosAlt*y + p.sinAlt*(4-x*x-y*y)
 }
+
+// unproject returns the world direction (east, north, up) seen at a pixel.
+func (p *projection) unproject(px, py float64) [3]float64 {
+	x := (px - p.cx) / p.scale
+	y := (p.cy - py) / p.scale
+	d := 4 + x*x + y*y
+	return p.viewToWorld(4*x/d, 4*y/d, (4-x*x-y*y)/d)
+}
+
+// viewToWorld converts components along (right, up, forward) to world axes.
+func (p *projection) viewToWorld(r, u, f float64) [3]float64 {
+	var out [3]float64
+	for i := range out {
+		out[i] = r*p.right[i] + u*p.up[i] + f*p.fwd[i]
+	}
+	return out
+}
+
+// ZoomAbout returns v with its field of view changed to fov, and turned so
+// that whatever is at pixel (px, py) of a width x height widget stays there.
+func ZoomAbout(v View, fov, px, py, width, height float64) View {
+	before := newProjection(v, width, height)
+	anchor := before.unproject(px, py)
+
+	v.FOV = fov
+	after := newProjection(v, width, height)
+	x := (px - after.cx) / after.scale
+	y := (after.cy - py) / after.scale
+	d := 4 + x*x + y*y
+	r, u, f := 4*x/d, 4*y/d, (4-x*x-y*y)/d // anchor's place in the new view frame
+
+	// Zero roll means the world-up component of the anchor is
+	// u*cos(alt) + f*sin(alt); solve that for the altitude nearest the current one.
+	const deg = math.Pi / 180
+	rho, psi := math.Hypot(u, f), math.Atan2(u, f)
+	s := math.Max(-1, math.Min(1, anchor[2]/rho))
+	// Two altitudes satisfy it; take one inside the allowed tilt range, the
+	// nearer to the current altitude if both are.
+	cands := [2]float64{wrapPi(math.Asin(s) - psi), wrapPi(math.Pi - math.Asin(s) - psi)}
+	outside := func(a float64) float64 { // how far outside the allowed range, in radians
+		return math.Max(0, math.Max(minAlt*deg-a, a-maxAlt*deg))
+	}
+	alt := cands[0]
+	switch o0, o1 := outside(cands[0]), outside(cands[1]); {
+	case o1 < o0:
+		alt = cands[1]
+	case o1 == o0 && math.Abs(cands[1]-v.Alt*deg) < math.Abs(cands[0]-v.Alt*deg):
+		alt = cands[1]
+	}
+
+	// With the altitude known the horizontal part is a plain rotation.
+	m := f*math.Cos(alt) - u*math.Sin(alt)
+	az := math.Atan2(anchor[0], anchor[1]) - math.Atan2(r, m)
+
+	v.Alt = alt / deg
+	v.Az = az / deg
+	return v.Clamped()
+}
+
+func wrapPi(a float64) float64 {
+	a = math.Mod(a+math.Pi, 2*math.Pi)
+	if a < 0 {
+		a += 2 * math.Pi
+	}
+	return a - math.Pi
+}
