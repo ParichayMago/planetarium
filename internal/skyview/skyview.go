@@ -40,12 +40,14 @@ type Sky struct {
 	stars []catalog.Star
 	site  astro.Site
 	label string
+	loc   *time.Location // zone the caption shows the time in
 	when  time.Time
 }
 
-// New returns a sky for the given stars and place. label names the place.
-func New(stars []catalog.Star, site astro.Site, label string, when time.Time) *Sky {
-	s := &Sky{stars: stars, site: site, label: label, when: when}
+// New returns a sky for the given stars and place. label names the place and
+// loc is the time zone in which the time is displayed.
+func New(stars []catalog.Star, site astro.Site, label string, loc *time.Location, when time.Time) *Sky {
+	s := &Sky{stars: stars, site: site, label: label, loc: loc, when: when}
 	s.ExtendBaseWidget(s)
 	return s
 }
@@ -207,7 +209,7 @@ func (r *renderer) captions(size fyne.Size) []fyne.CanvasObject {
 	title.TextStyle = fyne.TextStyle{Bold: true}
 	title.Move(fyne.NewPos(10, 6))
 
-	when := canvas.NewText(s.when.UTC().Format("Mon 2 Jan 2006, 15:04 UTC"), textCol)
+	when := canvas.NewText(s.when.In(s.loc).Format("Mon 2 Jan 2006, 15:04 MST"), textCol)
 	when.TextSize = 13
 	when.Move(fyne.NewPos(10, 6+title.MinSize().Height))
 

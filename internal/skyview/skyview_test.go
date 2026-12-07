@@ -56,7 +56,7 @@ func TestRenderSnapshot(t *testing.T) {
 	test.NewApp()
 	when := time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC)
 	site := astro.Site{Lat: 54.97, Lon: -2.10}
-	sky := New(stars, site, "Hexham  "+FormatSite(site), when)
+	sky := New(stars, site, "Hexham  "+FormatSite(site), time.UTC, when)
 	img := software.Render(container.NewGridWrap(fyne.NewSize(860, 860), sky), test.Theme())
 	if img.Bounds().Dx() == 0 {
 		t.Fatal("empty render")

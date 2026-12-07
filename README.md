@@ -4,4 +4,4 @@ Planetarium: the night sky from a chosen place and time, for planning an evening
 
     go run .
 
-Shows the sky now from Hexham (54.97°N, 2.10°W), redrawn every 30 seconds. Needs a C compiler and the OpenGL/X11 development headers that Fyne requires. Tests: `go test ./...`; set `SKY_PNG=/tmp/sky.png` to also write a snapshot of the view.
+Shows the sky from Hexham (54.97°N, 2.10°W). It opens on the current time and follows the clock every 30 seconds. Type a date (YYYY-MM-DD) and a 24-hour time (HH:MM) in UK local time and press Show or Enter to see any other moment; Now goes back to following the clock. Needs a C compiler and the OpenGL/X11 development headers that Fyne requires. Tests: `go test ./...`; set `SKY_PNG=/tmp/sky.png` to also write a snapshot of the view.
