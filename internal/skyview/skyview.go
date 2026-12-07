@@ -218,6 +218,11 @@ func (r *renderer) draw(w, h int) image.Image {
 	day := daylight(s.sunAlt)
 	zenith, ground := skyColourAt(s.sunAlt), groundAt(s.sunAlt)
 	haze := 0.55 * smoothstep(-4, 6, s.sunAlt)
+	ml := newMoonlight(s.moonDir, s.moonApp, s.moonPhase, s.sunAlt)
+	var lifts *liftGrid
+	if ml != nil {
+		lifts = newLiftGrid(ml, &p, w, h)
+	}
 	horizon, gridCol := lerp3(horizonCol, dayHorizon, day), lerp3(gridColour, white, day)
 
 	for y := 0; y < h; y++ {
@@ -226,11 +231,18 @@ func (r *renderer) draw(w, h int) image.Image {
 			term := p.horizonTerm(float64(x)+0.5, float64(y)+0.5)
 			base := ground
 			if term >= 0 {
-				// The daytime sky is paler towards the horizon.
 				base = zenith
+				// The daytime sky is paler towards the horizon.
 				if haze > 0 {
 					up := math.Max(0, p.unproject(float64(x)+0.5, float64(y)+0.5)[2])
 					base = lerp3(zenith, hazeColour, haze*(1-up)*(1-up)*(1-up))
+				}
+				// Moonlight brightens it, most near the Moon.
+				if lifts != nil {
+					lit := lerp3(base, moonSky, lifts.at(x, y))
+					for i := range base {
+						base[i] = math.Max(base[i], lit[i])
+					}
 				}
 			}
 			// Distance in pixels from the horizon, for a 2px anti-aliased line.
@@ -261,6 +273,7 @@ func (r *renderer) draw(w, h int) image.Image {
 	if r.size.Width > 0 {
 		pxPerLogical = float64(w) / float64(r.size.Width)
 	}
+	sunLimit := frame(s.sunAlt).starLimit
 	for _, st := range s.visible {
 		x, y, ok := p.project(st.dir)
 		if !ok {
@@ -270,7 +283,11 @@ func (r *renderer) draw(w, h int) image.Image {
 		if x < -rad-2 || y < -rad-2 || x > float64(w)+rad+2 || y > float64(h)+rad+2 {
 			continue
 		}
-		if fade := starFade(st.mag, s.sunAlt); fade > 0 {
+		limit := sunLimit
+		if ml != nil {
+			limit = math.Min(limit, ml.starLimit(st.dir))
+		}
+		if fade := starFadeAt(st.mag, limit); fade > 0 {
 			drawStar(img, x, y, rad, starBrightness(st.mag)*fade)
 		}
 	}
@@ -279,6 +296,10 @@ func (r *renderer) draw(w, h int) image.Image {
 		drawSun(img, x, y, rad, glow, above)
 	}
 	if m, ok := s.moonOnScreen(&p, moonMinRadius*zoom*pxPerLogical); ok {
+		// A glow round the Moon, stronger the fuller it is, fading out by day.
+		if glow := s.moonLit * s.moonLit * (1 - day); glow > 0 {
+			drawHalo(img, m.x, m.y, m.rad*7, 0.35*glow, moonSurface, above)
+		}
 		drawMoon(img, m, s.moonPhase, day, above)
 	}
 	return img

@@ -78,7 +78,7 @@ func skyColourAt(sunAlt float64) [3]float64 { return frame(sunAlt).sky }
 // starFade is how visible a star of magnitude mag is against the sky for a
 // Sun altitude: 1 is unaffected and 0 is lost in the glare.
 func starFade(mag, sunAlt float64) float64 {
-	return clamp01((frame(sunAlt).starLimit - mag) / 1.5)
+	return starFadeAt(mag, frame(sunAlt).starLimit)
 }
 
 // daylight is 0 when the sky is dark enough for light text and lines to read
