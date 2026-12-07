@@ -105,7 +105,27 @@ func passageLines(p night.Passage, loc *time.Location) []string {
 	if len(transits) > 0 {
 		lines = append(lines, "Transits "+strings.Join(transits, "; "))
 	}
-	return lines
+	return append(lines, bestViewLine(p, clock))
+}
+
+// bestViewLine says how high the thing gets between dusk and dawn and when,
+// which is when it is best placed for looking at. Something that is already
+// going down when it gets dark is best at once, and says so; so is something
+// still climbing at dawn.
+func bestViewLine(p night.Passage, clock func(time.Time) string) string {
+	span := clock(p.DarkStart) + " to " + clock(p.DarkEnd)
+	pk := p.Peak
+	if pk.Alt < 0 {
+		return "Not above the horizon tonight (" + span + ")"
+	}
+	line := fmt.Sprintf("Best view tonight: %.1f° at %s", pk.Alt, clock(pk.Time))
+	switch pk.Where {
+	case night.AtStart:
+		return line + ", as it gets dark, then sinking (" + span + ")"
+	case night.AtEnd:
+		return line + ", at dawn, still rising (" + span + ")"
+	}
+	return line + " (" + span + ")"
 }
 
 func upperFirst(s string) string {

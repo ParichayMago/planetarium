@@ -30,9 +30,32 @@ type Passage struct {
 	// Rises and Sets are the times it crosses the horizon, in order.
 	Rises, Sets []time.Time
 	Transits    []Transit
+	// DarkStart and DarkEnd bound the part of the night the Peak is looked for
+	// in: from the end of civil twilight in the evening to its start in the
+	// morning, or from sunset to sunrise where there is no civil twilight, or
+	// the whole night where the Sun neither sets nor gets that low.
+	DarkStart, DarkEnd time.Time
+	// Peak is the highest it gets between DarkStart and DarkEnd.
+	Peak Peak
 	// UpAtStart says whether it is above the horizon at Start, which is all
 	// there is to say about the horizon when it neither rises nor sets.
 	UpAtStart bool
+}
+
+// Where is how a Peak sits in the span it was looked for in.
+type Where int
+
+const (
+	Inside  Where = iota // a high point, reached and passed within the span
+	AtStart              // highest as the span begins, and lower from then on
+	AtEnd                // highest as the span ends, and still rising
+)
+
+// Peak is the highest altitude, in degrees as it is seen, with when.
+type Peak struct {
+	Time  time.Time
+	Alt   float64
+	Where Where
 }
 
 // passageStep is how finely the night is scanned for the thing crossing the
@@ -78,6 +101,8 @@ func ComputePassage(t time.Time, site astro.Site, loc *time.Location, tr Track) 
 		margin[i], hour[i] = samples[i].margin, samples[i].hour
 	}
 	p.UpAtStart = margin[0] >= 0
+	p.DarkStart, p.DarkEnd = darkSpan(t, site, loc, start, end)
+	p.Peak = peak(p.DarkStart, p.DarkEnd, func(t time.Time) float64 { return at(t).apparent })
 
 	for i := 0; i+1 < len(times); i++ {
 		pair := times[i : i+2]
@@ -95,4 +120,67 @@ func ComputePassage(t time.Time, site astro.Site, loc *time.Location, tr Track) 
 		}
 	}
 	return p
+}
+
+// darkSpan is the part of the night in which to look for the best view.
+func darkSpan(t time.Time, site astro.Site, loc *time.Location, start, end time.Time) (from, to time.Time) {
+	n := Compute(t, site, loc)
+	pick := func(events []Event, names ...string) (time.Time, bool) {
+		for _, name := range names {
+			if has(events, name) {
+				for _, e := range events {
+					if e.Name == name {
+						return e.Time, true
+					}
+				}
+			}
+		}
+		return time.Time{}, false
+	}
+	from, ok := pick(n.Evening, "Civil twilight ends", "Sunset")
+	if !ok {
+		from = start
+	}
+	to, ok = pick(n.Morning, "Civil twilight begins", "Sunrise")
+	if !ok {
+		to = end
+	}
+	if !to.After(from) {
+		return start, end
+	}
+	return from, to
+}
+
+// peak finds the highest altitude alt reaches between from and to, to the
+// minute.
+func peak(from, to time.Time, alt func(time.Time) float64) Peak {
+	var times []time.Time
+	for t := from; t.Before(to); t = t.Add(passageStep) {
+		times = append(times, t)
+	}
+	times = append(times, to)
+	best := 0
+	vals := make([]float64, len(times))
+	for i, t := range times {
+		vals[i] = alt(t)
+		if vals[i] > vals[best] {
+			best = i
+		}
+	}
+	// Look a minute at a time either side of the best of the coarse samples.
+	lo, hi := times[max(best-1, 0)], times[min(best+1, len(times)-1)]
+	bestT, bestA := times[best], vals[best]
+	for t := lo; !t.After(hi); t = t.Add(time.Minute) {
+		if a := alt(t); a > bestA {
+			bestT, bestA = t, a
+		}
+	}
+	where := Inside
+	switch {
+	case !bestT.After(from):
+		where = AtStart
+	case !bestT.Before(to):
+		where = AtEnd
+	}
+	return Peak{bestT.Round(time.Minute), bestA, where}
 }

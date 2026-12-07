@@ -137,3 +137,83 @@ func TestJupiterIsStillDownAtNineAndRisesLater(t *testing.T) {
 		t.Errorf("Jupiter up at noon %v, sets %v, want setting shortly after noon", p.UpAtStart, p.Sets)
 	}
 }
+
+func TestPeakIsTheTransitWhenItFallsInTheDark(t *testing.T) {
+	when := time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC)
+	p := ComputePassage(when, hexham, time.UTC, fixedStar(80, 10)) // RA 5h20m: transits about 00:30
+	if len(p.Transits) != 1 {
+		t.Fatalf("transits %v", p.Transits)
+	}
+	if p.Peak.Where != Inside || !p.Peak.Time.Equal(p.Transits[0].Time) || math.Abs(p.Peak.Alt-p.Transits[0].Alt) > 0.01 {
+		t.Errorf("peak %+v, want the transit %+v", p.Peak, p.Transits[0])
+	}
+	// The span is from the end of civil twilight to its start: about 16:25 to 07:35.
+	n := Compute(when, hexham, time.UTC)
+	var dusk, dawn time.Time
+	for _, e := range append(n.Evening, n.Morning...) {
+		switch e.Name {
+		case "Civil twilight ends":
+			dusk = e.Time
+		case "Civil twilight begins":
+			dawn = e.Time
+		}
+	}
+	if !p.DarkStart.Equal(dusk) || !p.DarkEnd.Equal(dawn) {
+		t.Errorf("dark from %v to %v, want %v to %v", p.DarkStart, p.DarkEnd, dusk, dawn)
+	}
+}
+
+func TestSomethingAlreadyGoingDownAtDuskIsBestAtDusk(t *testing.T) {
+	when := time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC)
+	// RA 17h20m transits in the early afternoon, in daylight, and is lower every
+	// minute after dusk.
+	p := ComputePassage(when, hexham, time.UTC, fixedStar(260, 30))
+	if len(p.Transits) != 1 || !p.Transits[0].Time.Before(p.DarkStart) {
+		t.Fatalf("transits %v, want one before dusk %v", p.Transits, p.DarkStart)
+	}
+	if p.Peak.Where != AtStart || !p.Peak.Time.Equal(p.DarkStart) {
+		t.Errorf("peak %+v, want at dusk %v", p.Peak, p.DarkStart)
+	}
+	if p.Peak.Alt >= p.Transits[0].Alt || p.Peak.Alt < 0 {
+		t.Errorf("peak %.1f° against %.1f° at the transit", p.Peak.Alt, p.Transits[0].Alt)
+	}
+	// Nothing later in the dark is higher.
+	for m := 0; m < 15*60; m += 7 {
+		tt := p.DarkStart.Add(time.Duration(m) * time.Minute)
+		if tt.After(p.DarkEnd) {
+			break
+		}
+		jd := astro.JulianDate(tt)
+		alt, _ := astro.Horizontal(260, 30, astro.LST(jd, hexham.Lon), hexham.Lat)
+		if a := astro.Apparent(alt); a > p.Peak.Alt+1e-6 {
+			t.Fatalf("%.2f° at %v beats the peak %.2f°", a, tt, p.Peak.Alt)
+		}
+	}
+}
+
+func TestSomethingStillRisingAtDawnIsBestAtDawn(t *testing.T) {
+	when := time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC)
+	p := ComputePassage(when, hexham, time.UTC, fixedStar(195, 20)) // RA 13h transits after dawn
+	if p.Peak.Where != AtEnd || !p.Peak.Time.Equal(p.DarkEnd) {
+		t.Errorf("peak %+v, want at dawn %v", p.Peak, p.DarkEnd)
+	}
+}
+
+func TestNothingToSeeWhenItNeverGetsUpInTheDark(t *testing.T) {
+	when := time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC)
+	p := ComputePassage(when, hexham, time.UTC, fixedStar(200, -75))
+	if p.Peak.Alt >= 0 {
+		t.Errorf("peak %+v for a star that never rises", p.Peak)
+	}
+}
+
+func TestPeakWithNoSunsetOrNoTwilightUsesWhatThereIs(t *testing.T) {
+	// Midsummer at Hexham has civil twilight at the ends of the night; at
+	// 78°N the Sun does not set, so the whole night is searched.
+	when := time.Date(2026, 6, 21, 21, 0, 0, 0, time.UTC)
+	svalbard := astro.Site{Lat: 78.2, Lon: 15.6}
+	p := ComputePassage(when, svalbard, time.UTC, fixedStar(80, 10))
+	if !p.DarkStart.Equal(p.Start) || !p.DarkEnd.Equal(p.End) {
+		t.Errorf("polar day: dark %v to %v, want the whole night %v to %v", p.DarkStart, p.DarkEnd, p.Start, p.End)
+	}
+}

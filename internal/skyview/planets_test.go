@@ -287,11 +287,11 @@ func TestPassageLinesCases(t *testing.T) {
 	p := night.Passage{Start: start, End: start.Add(24 * time.Hour)}
 
 	p.UpAtStart = true
-	if got := strings.Join(passageLines(p, loc), "|"); got != "Night of Mon 7 Dec (noon to noon)|Above the horizon all night: no rise or set" {
+	if got := strings.Join(passageLines(p, loc)[:2], "|"); got != "Night of Mon 7 Dec (noon to noon)|Above the horizon all night: no rise or set" {
 		t.Errorf("circumpolar: %q", got)
 	}
 	p.UpAtStart = false
-	if got := strings.Join(passageLines(p, loc), "|"); !strings.HasSuffix(got, "Below the horizon all night: no rise or set") {
+	if got := strings.Join(passageLines(p, loc)[:2], "|"); !strings.HasSuffix(got, "Below the horizon all night: no rise or set") {
 		t.Errorf("never up: %q", got)
 	}
 
@@ -304,5 +304,69 @@ func TestPassageLinesCases(t *testing.T) {
 	}
 	if got[2] != "Transits 23:10, 36.3° above the horizon; Tue 05:00, 4.0° below the horizon" {
 		t.Errorf("transit line %q", got[2])
+	}
+}
+
+func TestCardGivesTheBestViewTonight(t *testing.T) {
+	s := newTestSky(t) // Hexham, 21:00 on Mon 7 Dec
+	// Saturn is highest at its transit in the evening.
+	s.selected = selection{kind: selPlanet, planet: astro.Saturn}
+	if got := infoText(s); !strings.Contains(got, "Best view tonight: 35.9° at 19:36 (16:") {
+		t.Errorf("Saturn:\n%s", got)
+	}
+	// Jupiter is up only late, and best before dawn: the same as its transit.
+	s.selected = selection{kind: selPlanet, planet: astro.Jupiter}
+	if got := infoText(s); !strings.Contains(got, "Best view tonight: 48.3° at Tue 04:59 (") {
+		t.Errorf("Jupiter:\n%s", got)
+	}
+	// The Moon is a thin crescent that sets before it is dark and is not up
+	// until after dawn.
+	s.selected = selection{kind: selMoon}
+	if got := infoText(s); !strings.Contains(got, "Not above the horizon tonight (") {
+		t.Errorf("Moon:\n%s", got)
+	}
+	// Vega has already passed the meridian by dusk, so its best view is at dusk.
+	vega := hrIndex(t, s, 7001)
+	s.selected = selection{kind: selStar, star: vega}
+	got := infoText(s)
+	if !strings.Contains(got, "as it gets dark, then sinking") {
+		t.Errorf("Vega:\n%s", got)
+	}
+	var transit, best string
+	for _, l := range s.Info() {
+		if strings.HasPrefix(l, "Transits ") {
+			transit = l
+		}
+		if strings.HasPrefix(l, "Best view") {
+			best = l
+		}
+	}
+	if transit == "" || best == "" {
+		t.Fatalf("Vega's card lacks a transit or best view line:\n%s", got)
+	}
+}
+
+func TestBestViewLines(t *testing.T) {
+	loc := time.UTC
+	start := time.Date(2026, 12, 7, 12, 0, 0, 0, loc)
+	p := night.Passage{Start: start, End: start.Add(24 * time.Hour),
+		DarkStart: start.Add(4*time.Hour + 26*time.Minute), DarkEnd: start.Add(19*time.Hour + 35*time.Minute)}
+	line := func(pk night.Peak) string {
+		p.Peak = pk
+		lines := passageLines(p, loc)
+		return lines[len(lines)-1]
+	}
+	for _, c := range []struct {
+		pk   night.Peak
+		want string
+	}{
+		{night.Peak{Time: start.Add(7*time.Hour + 36*time.Minute), Alt: 35.94, Where: night.Inside}, "Best view tonight: 35.9° at 19:36 (16:26 to Tue 07:35)"},
+		{night.Peak{Time: p.DarkStart, Alt: 25.5, Where: night.AtStart}, "Best view tonight: 25.5° at 16:26, as it gets dark, then sinking (16:26 to Tue 07:35)"},
+		{night.Peak{Time: p.DarkEnd, Alt: 12.04, Where: night.AtEnd}, "Best view tonight: 12.0° at Tue 07:35, at dawn, still rising (16:26 to Tue 07:35)"},
+		{night.Peak{Time: p.DarkStart, Alt: -3, Where: night.AtStart}, "Not above the horizon tonight (16:26 to Tue 07:35)"},
+	} {
+		if got := line(c.pk); got != c.want {
+			t.Errorf("got %q\nwant %q", got, c.want)
+		}
 	}
 }
