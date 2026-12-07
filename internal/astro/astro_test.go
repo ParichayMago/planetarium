@@ -23,6 +23,13 @@ func TestJulianDateAndGMST(t *testing.T) {
 	near(t, "GMST 1987", GMST(jd), (13+10.0/60+46.3668/3600)*15, 1e-4)
 }
 
+func TestJulianDateOutsideUnixNanoRange(t *testing.T) {
+	// Meeus: 2300-01-01 00:00 UT is JD 2561117.5, past where UnixNano overflows.
+	near(t, "JD 2300", JulianDate(time.Date(2300, 1, 1, 0, 0, 0, 0, time.UTC)), 2561117.5, 1e-9)
+	near(t, "JD 1600", JulianDate(time.Date(1600, 1, 1, 0, 0, 0, 0, time.UTC)), 2305447.5, 1e-9)
+	near(t, "JD fraction", JulianDate(time.Date(2000, 1, 1, 18, 0, 0, 500_000_000, time.UTC)), 2451545.25+0.5/86400, 1e-9)
+}
+
 func TestPrecessMeeus(t *testing.T) {
 	// Meeus example 21.b: Theta Persei, J2000 -> 2028 Nov 13.19 TD.
 	jd := 2462088.69

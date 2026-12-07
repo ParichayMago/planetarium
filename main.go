@@ -5,6 +5,8 @@ import (
 	_ "embed"
 	"fmt"
 	"log"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -12,10 +14,12 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"planetarium/internal/astro"
 	"planetarium/internal/catalog"
+	"planetarium/internal/clock"
 	"planetarium/internal/place"
 	"planetarium/internal/skyview"
 	"planetarium/internal/timeinput"
@@ -36,6 +40,22 @@ const (
 	timeLayout  = "15:04"
 	captionTime = "Mon 2 Jan 2006, 15:04 MST"
 )
+
+// speedPresets are the speeds offered in the drop-down, in seconds of sky
+// time per second of real time.
+var speedPresets = []struct {
+	label string
+	speed float64
+}{
+	{"Real time", 1},
+	{"10×", 10},
+	{"1 minute a second", 60},
+	{"10 minutes a second", 600},
+	{"1 hour a second", 3600},
+	{"1 day a second", 86400},
+}
+
+const defaultSpeed = 600
 
 func labelled(name string, w fyne.CanvasObject) fyne.CanvasObject {
 	return container.NewBorder(nil, nil, widget.NewLabel(name), nil, w)
@@ -80,11 +100,19 @@ func main() {
 	// These are only touched on the UI thread. live means the sky follows the
 	// clock. Typing in a time field stops that so the ticker can't overwrite
 	// what is being typed; filling is set while the program writes the fields.
+	// clk holds the moment shown and moves it when the user runs time.
 	live := true
+	clk := clock.New(now)
 	filling := false
 	places = append([]place.Place(nil), places...)
 
 	status := widget.NewLabel("")
+
+	// show draws t and keeps the clock at the same moment.
+	show := func(t time.Time) {
+		clk.Set(t)
+		sky.SetTime(t)
+	}
 
 	// Time controls.
 	dateEntry := widget.NewEntry()
@@ -104,6 +132,19 @@ func main() {
 		status.SetText(loadWarning)
 	}
 
+	var refreshRun func()
+	stopRun := func() {
+		clk.Stop()
+		refreshRun()
+	}
+	runStatus := func() string {
+		dir := "forwards"
+		if clk.Rate() < 0 {
+			dir = "backwards"
+		}
+		return "Running " + dir + " at " + clock.FormatSpeed(math.Abs(clk.Rate())) + " real time. Press Stop to hold the sky still."
+	}
+
 	applyTime := func() {
 		t, err := timeinput.Parse(dateEntry.Text, timeEntry.Text, loc)
 		if err != nil {
@@ -111,19 +152,22 @@ func main() {
 			return
 		}
 		live = false
-		sky.SetTime(t)
+		stopRun()
+		show(t)
 		status.SetText("Showing " + t.Format(captionTime) + ". Press Now to follow the clock.")
 	}
 	showNow := func() {
 		live = true
+		stopRun()
 		t := time.Now()
 		fillTime(t)
-		sky.SetTime(t)
+		show(t)
 		status.SetText("Showing the sky now. " + zoneNote())
 	}
 	edited := func(string) {
-		if !filling && live {
+		if !filling && (live || clk.Running()) {
 			live = false
+			stopRun()
 			status.SetText("Press Show (or Enter) to draw this time.")
 		}
 	}
@@ -171,6 +215,8 @@ func main() {
 		fillTime(sky.Time())
 		if live {
 			status.SetText("Showing the sky now from " + p.Name + ". " + zoneNote())
+		} else if clk.Running() {
+			status.SetText("Showing " + p.Name + ". " + runStatus())
 		} else {
 			status.SetText("Showing " + p.Name + " at " + sky.Time().In(loc).Format(captionTime) + ".")
 		}
@@ -223,27 +269,134 @@ func main() {
 		e.OnSubmitted = func(string) { setPlace() }
 	}
 
+	// Running time. The speed is how many times faster than real time the sky
+	// moves; Play and Reverse choose the direction.
+	speedEntry := widget.NewEntry()
+	speedEntry.SetText(strconv.Itoa(defaultSpeed))
+	speedEntry.SetPlaceHolder("times real time")
+	presetLabels := make([]string, len(speedPresets))
+	for i, p := range speedPresets {
+		presetLabels[i] = p.label
+	}
+	playButton := widget.NewButtonWithIcon("", theme.MediaPlayIcon(), nil)
+	reverseButton := widget.NewButtonWithIcon("", theme.MediaFastRewindIcon(), nil)
+	stopButton := widget.NewButtonWithIcon("", theme.MediaStopIcon(), nil)
+	refreshRun = func() {
+		playButton.Importance, reverseButton.Importance = widget.MediumImportance, widget.MediumImportance
+		if clk.Running() {
+			if clk.Rate() > 0 {
+				playButton.Importance = widget.HighImportance
+			} else {
+				reverseButton.Importance = widget.HighImportance
+			}
+		}
+		playButton.Refresh()
+		reverseButton.Refresh()
+	}
+	run := func(reverse bool) {
+		speed, err := clock.ParseSpeed(speedEntry.Text)
+		if err != nil {
+			status.SetText(err.Error())
+			return
+		}
+		live = false
+		clk.Set(sky.Time())
+		clk.Run(speed, reverse, time.Now())
+		refreshRun()
+		status.SetText(runStatus())
+	}
+	playButton.OnTapped = func() { run(false) }
+	reverseButton.OnTapped = func() { run(true) }
+	stopButton.OnTapped = func() {
+		if !clk.Running() {
+			return
+		}
+		stopRun()
+		status.SetText("Stopped at " + sky.Time().In(loc).Format(captionTime) + ".")
+	}
+	// Changing the speed while time is running takes effect at once, in the
+	// same direction.
+	retime := func() {
+		if clk.Running() {
+			run(clk.Rate() < 0)
+		}
+	}
+	speedEntry.OnSubmitted = func(string) { retime() }
+	presetPicker := widget.NewSelect(presetLabels, func(label string) {
+		for _, p := range speedPresets {
+			if p.label == label {
+				speedEntry.SetText(strconv.FormatFloat(p.speed, 'f', -1, 64))
+				retime()
+				return
+			}
+		}
+	})
+	presetPicker.PlaceHolder = "Speeds"
+
+	// nudge moves the sky on by a minute, an hour or a day, and carries on
+	// running if it was.
+	nudge := func(step clock.Step, n int) {
+		live = false
+		clk.Set(sky.Time())
+		clk.Nudge(step, n, loc)
+		t := clk.Time()
+		fillTime(t)
+		sky.SetTime(t)
+		if clk.Running() {
+			status.SetText(runStatus())
+		} else {
+			status.SetText("Showing " + t.Format(captionTime) + ". Press Now to follow the clock.")
+		}
+	}
+	nudgeButton := func(label string, step clock.Step, n int) fyne.CanvasObject {
+		return widget.NewButton(label, func() { nudge(step, n) })
+	}
+
 	gridCheck := widget.NewCheck("Altitude and azimuth grid", sky.SetGrid)
 	gridCheck.SetChecked(true)
 
+	// Time controls fill one row. The place fields stay hidden until asked
+	// for, and the status line shares a row with the grid switch, so the sky
+	// gets nearly all of the window.
 	placeRow := container.NewGridWithColumns(4,
 		labelled("Name", nameEntry),
 		labelled("Latitude", latEntry),
 		labelled("Longitude", lonEntry),
 		labelled("Time zone", zoneEntry),
 	)
-	controls := container.NewVBox(
+	placePanel := container.NewVBox(
 		container.NewBorder(nil, nil, widget.NewLabel("Place"), widget.NewButton("Go to place", setPlace), picker),
 		placeRow,
-		container.NewGridWithColumns(2,
-			labelled("Date", dateEntry),
-			labelled("Time", timeEntry)),
-		container.NewGridWithColumns(3,
-			widget.NewButton("Show", applyTime),
-			widget.NewButton("Now", showNow),
-			gridCheck),
-		status,
 	)
+	placePanel.Hide()
+	var placeButton *widget.Button
+	placeButton = widget.NewButton("Place…", func() {
+		if placePanel.Visible() {
+			placePanel.Hide()
+			placeButton.SetText("Place…")
+		} else {
+			placePanel.Show()
+			placeButton.SetText("Hide place")
+		}
+	})
+	sized := func(w float32, e *widget.Entry) fyne.CanvasObject {
+		return container.NewGridWrap(fyne.NewSize(w, e.MinSize().Height), e)
+	}
+	timeRow := container.NewHBox(
+		sized(120, dateEntry), sized(80, timeEntry),
+		widget.NewButton("Show", applyTime),
+		widget.NewButton("Now", showNow),
+		reverseButton, stopButton, playButton,
+		widget.NewLabel("Speed ×"), sized(90, speedEntry), presetPicker,
+		nudgeButton("−1d", clock.Day, -1),
+		nudgeButton("−1h", clock.Hour, -1),
+		nudgeButton("−1m", clock.Minute, -1),
+		nudgeButton("+1m", clock.Minute, 1),
+		nudgeButton("+1h", clock.Hour, 1),
+		nudgeButton("+1d", clock.Day, 1))
+	status.Truncation = fyne.TextTruncateEllipsis
+	statusRow := container.NewBorder(nil, nil, placeButton, gridCheck, status)
+	controls := container.NewVBox(placePanel, timeRow, statusRow)
 	w.SetContent(container.NewBorder(nil, controls, nil, nil, sky))
 	w.Resize(fyne.NewSize(1100, 900))
 
@@ -253,7 +406,22 @@ func main() {
 			fyne.Do(func() {
 				if live {
 					fillTime(t)
-					sky.SetTime(t)
+					show(t)
+				}
+			})
+		}
+	}()
+
+	// Running time redraws about ten times a second, moving by the real time
+	// that has passed so the speed holds however long a redraw takes.
+	go func() {
+		for range time.Tick(100 * time.Millisecond) {
+			t := time.Now()
+			fyne.DoAndWait(func() {
+				if clk.Running() {
+					m := clk.Advance(t)
+					fillTime(m)
+					sky.SetTime(m)
 				}
 			})
 		}

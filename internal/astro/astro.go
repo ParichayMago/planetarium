@@ -17,7 +17,7 @@ type Site struct {
 // JulianDate returns the Julian Date for t (UT, ignoring UT1-UTC).
 func JulianDate(t time.Time) float64 {
 	const unixEpochJD = 2440587.5
-	return unixEpochJD + float64(t.UnixNano())/float64(24*time.Hour)
+	return unixEpochJD + (float64(t.Unix())+float64(t.Nanosecond())/1e9)/86400
 }
 
 // GMST returns Greenwich mean sidereal time in degrees, in [0, 360).
