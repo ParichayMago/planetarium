@@ -157,13 +157,13 @@ func (s *Sky) Selected() string {
 func (s *Sky) Info() []string {
 	switch s.selected.kind {
 	case selStar:
-		return s.starInfo(s.selected.star)
+		return append(s.starInfo(s.selected.star), s.passageInfo()...)
 	case selSun:
 		return s.sunInfo()
 	case selMoon:
-		return s.moonInfo()
+		return append(s.moonInfo(), s.passageInfo()...)
 	case selPlanet:
-		return s.planetInfo(s.selected.planet)
+		return append(s.planetInfo(s.selected.planet), s.passageInfo()...)
 	case selConstellation:
 		return s.constellationInfo()
 	}

@@ -11,6 +11,7 @@ import (
 
 	"planetarium/internal/astro"
 	"planetarium/internal/find"
+	"planetarium/internal/night"
 )
 
 func planetLabels(s *Sky) map[string]*canvas.Text {
@@ -188,5 +189,120 @@ func TestFindingAPlanet(t *testing.T) {
 	s.SetTime(time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC))
 	if res, _ := s.Reveal(find.Match{Kind: find.Planet, Index: int(astro.Venus), Label: "Venus"}); res.Vis != Below {
 		t.Errorf("Venus visibility %v at nine in the evening, want below the horizon", res.Vis)
+	}
+}
+
+func TestCardsSayWhenTheSelectionRisesTransitsAndSets(t *testing.T) {
+	s := newTestSky(t) // Hexham, 2026-12-07 21:00 UTC, the night of Mon 7 Dec
+	for _, c := range []struct {
+		name string
+		sel  selection
+	}{
+		{"Jupiter", selection{kind: selPlanet, planet: astro.Jupiter}},
+		{"Mars", selection{kind: selPlanet, planet: astro.Mars}},
+		{"Saturn", selection{kind: selPlanet, planet: astro.Saturn}},
+		{"Moon", selection{kind: selMoon}},
+		{"Betelgeuse", selection{kind: selStar, star: hrIndex(t, s, 2061)}},
+	} {
+		s.selected = c.sel
+		text := infoText(s)
+		for _, want := range []string{"Night of Mon 7 Dec (noon to noon)", "Transits ", "° above the horizon"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s card lacks %q:\n%s", c.name, want, text)
+			}
+		}
+		if !strings.Contains(text, "ises ") && !strings.Contains(text, "ets ") && !strings.Contains(text, "all night") {
+			t.Errorf("%s card says nothing of rising or setting:\n%s", c.name, text)
+		}
+	}
+
+	// Jupiter and Mars are still down at 21:00 and come up later in the night.
+	for _, p := range []astro.Planet{astro.Jupiter, astro.Mars} {
+		s.selected = selection{kind: selPlanet, planet: p}
+		var rises string
+		for _, l := range s.Info() {
+			if strings.Contains(l, "ises ") {
+				rises = l
+			}
+		}
+		if rises == "" {
+			t.Fatalf("%v has no rise line:\n%s", p, infoText(s))
+		}
+		if alt, _, _ := s.Planet(p); alt >= 0 {
+			t.Fatalf("%v is up at 21:00 (%.1f°)", p, alt)
+		}
+	}
+
+	// Saturn is up all evening: the card gives times that agree with where it is.
+	s.selected = selection{kind: selPlanet, planet: astro.Saturn}
+	if text := infoText(s); !strings.Contains(text, "Sets ") && !strings.Contains(text, "ets Tue") {
+		t.Errorf("Saturn's card has no set time:\n%s", text)
+	}
+}
+
+func hrIndex(t *testing.T, s *Sky, hr int) int {
+	t.Helper()
+	for i, st := range s.stars {
+		if st.HR == hr {
+			return i
+		}
+	}
+	t.Fatalf("no star HR %d", hr)
+	return -1
+}
+
+func TestPassageTimesFollowTheNightShownAndThePlace(t *testing.T) {
+	s := newTestSky(t)
+	s.selected = selection{kind: selPlanet, planet: astro.Saturn}
+	first := infoText(s)
+
+	// Later in the same night, and after midnight, the night is the same.
+	s.SetTime(time.Date(2026, 12, 8, 3, 0, 0, 0, time.UTC))
+	if got := infoText(s); !strings.Contains(got, "Night of Mon 7 Dec") {
+		t.Errorf("at 03:00 on the 8th the card gives:\n%s", got)
+	}
+	// The next evening it has moved to the next night, a few minutes earlier.
+	s.SetTime(time.Date(2026, 12, 8, 21, 0, 0, 0, time.UTC))
+	next := infoText(s)
+	if !strings.Contains(next, "Night of Tue 8 Dec") || next == first {
+		t.Errorf("next night's card:\n%s", next)
+	}
+	// A place elsewhere has its own times, in its own zone.
+	sydney := astro.Site{Lat: -33.87, Lon: 151.21}
+	loc, err := time.LoadLocation("Australia/Sydney")
+	if err != nil {
+		t.Skip("no zone database")
+	}
+	s.SetPlace(sydney, "Sydney", loc)
+	s.SetTime(time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)) // 21:00 in Sydney
+	if got := infoText(s); !strings.Contains(got, "Night of Tue 8 Dec") || got == next {
+		t.Errorf("Sydney card:\n%s", got)
+	}
+}
+
+func TestPassageLinesCases(t *testing.T) {
+	loc := time.UTC
+	start := time.Date(2026, 12, 7, 12, 0, 0, 0, loc)
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 7, h, m, 0, 0, loc) }
+	p := night.Passage{Start: start, End: start.Add(24 * time.Hour)}
+
+	p.UpAtStart = true
+	if got := strings.Join(passageLines(p, loc), "|"); got != "Night of Mon 7 Dec (noon to noon)|Above the horizon all night: no rise or set" {
+		t.Errorf("circumpolar: %q", got)
+	}
+	p.UpAtStart = false
+	if got := strings.Join(passageLines(p, loc), "|"); !strings.HasSuffix(got, "Below the horizon all night: no rise or set") {
+		t.Errorf("never up: %q", got)
+	}
+
+	p.Rises = []time.Time{at(22, 25)}
+	p.Sets = []time.Time{at(12, 5), at(9, 47).Add(24 * time.Hour)}
+	p.Transits = []night.Transit{{Time: at(23, 10), Alt: 36.34}, {Time: at(5, 0).Add(24 * time.Hour), Alt: -4}}
+	got := passageLines(p, loc)
+	if got[1] != "Sets 12:05, rises 22:25, sets Tue 09:47" {
+		t.Errorf("events line %q", got[1])
+	}
+	if got[2] != "Transits 23:10, 36.3° above the horizon; Tue 05:00, 4.0° below the horizon" {
+		t.Errorf("transit line %q", got[2])
 	}
 }

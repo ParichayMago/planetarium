@@ -79,6 +79,9 @@ type Sky struct {
 	moonWaxing      bool
 
 	planets [astro.NumPlanets]planetState
+
+	passageKey  string   // what passageText was worked out for
+	passageText []string // rise, transit and set lines for the selection
 }
 
 // New returns a sky for the given stars and place. label names the place and
