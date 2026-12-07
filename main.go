@@ -50,7 +50,22 @@ func main() {
 	if err != nil {
 		log.Fatalf("reading star catalogue: %v", err)
 	}
+
+	// Saved places live in the user's settings folder. If it can't be found
+	// the program still works; places just aren't remembered.
+	placesPath, pathErr := place.DefaultPath()
+	places, loadWarning := startPlaces, ""
+	if pathErr == nil {
+		places, loadWarning = place.LoadList(placesPath, startPlaces)
+	} else {
+		loadWarning = pathErr.Error() + ". Places you add won't be remembered."
+	}
 	here := startPlaces[0]
+	for _, p := range places {
+		if strings.EqualFold(p.Name, here.Name) {
+			here = p // opens on Hexham, as last saved
+		}
+	}
 	loc, err := here.Location()
 	if err != nil {
 		log.Fatalf("loading time zone: %v", err)
@@ -67,7 +82,7 @@ func main() {
 	// what is being typed; filling is set while the program writes the fields.
 	live := true
 	filling := false
-	places := append([]place.Place(nil), startPlaces...)
+	places = append([]place.Place(nil), places...)
 
 	status := widget.NewLabel("")
 
@@ -85,6 +100,9 @@ func main() {
 	fillTime(now)
 	zoneNote := func() string { return "Times are in " + loc.String() + " time." }
 	status.SetText("Showing the sky now. " + zoneNote())
+	if loadWarning != "" {
+		status.SetText(loadWarning)
+	}
 
 	applyTime := func() {
 		t, err := timeinput.Parse(dateEntry.Text, timeEntry.Text, loc)
@@ -180,6 +198,11 @@ func main() {
 		picking = false
 		zoneEntry.SetText(p.Zone)
 		goTo(p)
+		if pathErr != nil {
+			status.SetText(status.Text + " (Not saved: " + pathErr.Error() + ".)")
+		} else if err := place.SaveList(placesPath, places); err != nil {
+			status.SetText(status.Text + " (Couldn't save your places: " + err.Error() + ".)")
+		}
 	}
 	picker = widget.NewSelect(placeNames(), func(name string) {
 		if picking {

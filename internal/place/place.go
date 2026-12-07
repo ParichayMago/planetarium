@@ -11,9 +11,10 @@ import (
 
 // Place is a named observing site. Longitude is positive east.
 type Place struct {
-	Name     string
-	Lat, Lon float64 // degrees
-	Zone     string  // IANA time zone name, e.g. "Europe/London"
+	Name string  `json:"name"`
+	Lat  float64 `json:"lat"`  // degrees
+	Lon  float64 `json:"lon"`  // degrees
+	Zone string  `json:"zone"` // IANA time zone name, e.g. "Europe/London"
 }
 
 // Location loads the place's time zone.
