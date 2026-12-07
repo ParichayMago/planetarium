@@ -68,6 +68,17 @@ func (s *Sky) SetTime(t time.Time) {
 	s.Refresh()
 }
 
+// SetPlace moves the observer. label names the place for the caption and loc
+// is the zone the time is shown in. The moment and the view are unchanged.
+func (s *Sky) SetPlace(site astro.Site, label string, loc *time.Location) {
+	s.site, s.label, s.loc = site, label, loc
+	s.setTime(s.when)
+	s.Refresh()
+}
+
+// Time returns the moment being shown.
+func (s *Sky) Time() time.Time { return s.when }
+
 // SetGrid turns the altitude and azimuth grid on or off and redraws.
 func (s *Sky) SetGrid(on bool) {
 	s.grid = on

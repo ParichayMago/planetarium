@@ -380,3 +380,50 @@ func TestGridToggleHidesLabels(t *testing.T) {
 		t.Errorf("objects with grid %d, without %d: labels were not removed", with, without)
 	}
 }
+
+func TestSetPlaceRedrawsForNewSite(t *testing.T) {
+	s := newTestSky(t)
+	hexham := len(s.visible)
+	when := s.Time()
+
+	sydney, err := time.LoadLocation("Australia/Sydney")
+	if err != nil {
+		t.Skip("no tzdata:", err)
+	}
+	s.SetPlace(astro.Site{Lat: -33.87, Lon: 151.21}, "Sydney", sydney)
+	if s.Time() != when {
+		t.Errorf("moment changed from %v to %v", when, s.Time())
+	}
+	if len(s.visible) == hexham {
+		t.Error("same stars visible from Sydney as from Hexham")
+	}
+
+	// Rigel at 21:00 UTC on 2026-12-07 is 14.7° up and at azimuth 129° from
+	// Hexham (the user's own figures); from Kielder it should be close by.
+	s.SetPlace(astro.Site{Lat: 54.97, Lon: -2.10}, "Hexham", time.UTC)
+	rigel := s.altAz(t, 1713)
+	near(t, "Rigel alt from Hexham", rigel[0], 14.7, 0.15)
+	near(t, "Rigel az from Hexham", rigel[1], 129, 0.5)
+	s.SetPlace(astro.Site{Lat: 55.23, Lon: -2.59}, "Kielder", time.UTC)
+	k := s.altAz(t, 1713)
+	if math.Abs(k[0]-rigel[0]) > 0.5 || math.Abs(k[0]-rigel[0]) < 0.001 {
+		t.Errorf("Rigel altitude from Kielder %.3f vs Hexham %.3f", k[0], rigel[0])
+	}
+}
+
+// altAz returns the altitude and azimuth of the catalogue star with the
+// given HR number for the sky's current site and time.
+func (s *Sky) altAz(t *testing.T, hr int) [2]float64 {
+	t.Helper()
+	jd := astro.JulianDate(s.when)
+	lst := astro.LST(jd, s.site.Lon)
+	for _, st := range s.stars {
+		if st.HR == hr {
+			ra, dec := astro.Precess(st.RA, st.Dec, jd)
+			alt, az := astro.Horizontal(ra, dec, lst, s.site.Lat)
+			return [2]float64{alt, az}
+		}
+	}
+	t.Fatalf("HR %d not in catalogue", hr)
+	return [2]float64{}
+}

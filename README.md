@@ -9,3 +9,5 @@ Shows the sky from Hexham (54.97°N, 2.10°W). It opens on the current time and 
 The view is what you'd see standing in the garden: it starts facing south with the horizon along the bottom. Drag with the mouse to turn round or look higher, and scroll to zoom. The corner shows which way you're facing.
 
 An altitude and azimuth grid is drawn over the sky with the degrees written on the lines, so you can tell how high you're looking and which way even when the horizon is out of view. The spacing follows the zoom. The "Altitude and azimuth grid" tick box under the sky switches it off.
+
+Places: it opens on Hexham. Type a name, a latitude and a longitude (decimal degrees, signed or with a hemisphere letter: `55.23 N`, `2.59 W`, `-33.87`) and press Go to place or Enter in any of those fields. Hexham and Kielder are in the drop-down, and anywhere you add stays there until you quit. Times are written in the time zone field (an IANA name such as `Europe/London` or `Australia/Sydney`, which defaults to Europe/London); changing place keeps the same moment and only rewrites it in the new zone.
