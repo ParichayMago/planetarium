@@ -150,3 +150,19 @@ func TestSunsetPutsTheUpperEdgeOnTheHorizon(t *testing.T) {
 	// High up the disc is just lifted by the little refraction there.
 	near(t, "high centre", ApparentCentre(45, SunRadius), 45+Refraction(45), 0.002)
 }
+
+func TestEclipticPoints(t *testing.T) {
+	jd := JulianDate(time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC))
+	ra, dec := EclipticPoint(0, jd)
+	near(t, "equinox RA", math.Mod(ra+180, 360)-180, 0, 1e-9)
+	near(t, "equinox Dec", dec, 0, 1e-9)
+	ra, dec = EclipticPoint(90, jd)
+	near(t, "solstice RA", ra, 90, 1e-9)
+	near(t, "solstice Dec", dec, 23.4366, 0.002) // the obliquity, 23.4392911° at J2000, a little less now
+	// The Sun is on it.
+	sunRA, sunDec := Sun(jd)
+	lambda, _ := sunApparent(jd)
+	ra, dec = EclipticPoint(lambda/rad, jd)
+	near(t, "Sun RA", math.Mod(ra-sunRA+540, 360)-180, 0, 0.005)
+	near(t, "Sun Dec", dec, sunDec, 0.005)
+}

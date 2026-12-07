@@ -58,11 +58,13 @@ type Sky struct {
 	names         []catalog.ConstellationName
 	showFigures   bool
 	showStarNames bool
+	showEcliptic  bool
 	selected      selection
 	nameHits      []textHit         // the names last written on the sky, for clicks
 	genitive      map[string]string // constellation abbreviation to the name used in a designation
 	figureLines   [][][3]float64    // figure polylines as directions, including points below the horizon
 	figureLabels  []figureLabel     // most prominent first
+	eclipticLine  [][3]float64      // the ecliptic as directions, including points below the horizon
 
 	sunDir        [3]float64 // unit vector to the Sun as it appears, refracted (east, north, up)
 	sunRA, sunDec float64    // right ascension and declination of the Sun of date, degrees
@@ -87,7 +89,7 @@ type Sky struct {
 // New returns a sky for the given stars and place. label names the place and
 // loc is the time zone in which the time is displayed.
 func New(stars []catalog.Star, site astro.Site, label string, loc *time.Location, when time.Time) *Sky {
-	s := &Sky{stars: stars, site: site, label: label, loc: loc, view: DefaultView(), grid: true, showFigures: true, showStarNames: true}
+	s := &Sky{stars: stars, site: site, label: label, loc: loc, view: DefaultView(), grid: true, showFigures: true, showStarNames: true, showEcliptic: true}
 	s.ExtendBaseWidget(s)
 	s.setTime(when)
 	return s
@@ -144,6 +146,7 @@ func (s *Sky) setTime(t time.Time) {
 	moonRA, moonDec, _ := astro.MoonEquatorial(jd)
 	s.moonRA, s.moonDec = astro.Topocentric(moonRA, moonDec, moonDist, lst, s.site.Lat)
 	s.setPlanets(jd)
+	s.placeEcliptic(jd, lst)
 	s.placeConstellations()
 	s.visible = s.visible[:0]
 	for i, st := range s.stars {
@@ -295,6 +298,10 @@ func (r *renderer) draw(w, h int) image.Image {
 
 	if vis := figureVisibility(s.sunAlt); s.showFigures && vis > 0 {
 		drawFigures(img, &p, s.figureLines, figureColour, figureAlpha*vis)
+	}
+
+	if s.showEcliptic {
+		drawFigures(img, &p, s.eclipticLines(), eclipticColour, eclipticAlpha)
 	}
 
 	// above is how much of the pixel at (px, py) lies above the horizon, with
@@ -459,10 +466,17 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	if s.showFigures && figureVisibility(s.sunAlt) > 0 {
 		segs = visibleFigureSegments(&p, s.figureLines, size)
 	}
+	eclSegs := []pixelSeg(nil)
+	if s.showEcliptic {
+		eclSegs = s.eclipticSegments(&p, size)
+	}
 	taken := append(append([]fyne.CanvasObject(nil), objs...), title, when, sun, moon, facing, hint)
 	taken = append(taken, card...)
 	pl := newPlacer(&p, size, taken, segs)
 	objs = append(objs, r.planetNameObjects(&p, pl)...)
+	objs = append(objs, r.eclipticLabelObjects(&p, pl)...)
+	// Names of stars and constellations keep off the ecliptic's line too.
+	pl.segs = append(pl.segs, eclSegs...)
 	if s.showStarNames {
 		objs = append(objs, r.starNameObjects(&p, pl)...)
 	}

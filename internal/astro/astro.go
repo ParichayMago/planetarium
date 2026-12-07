@@ -128,3 +128,14 @@ func SunHorizontal(jd float64, site Site) (alt, az float64) {
 	ra, dec := Sun(jd)
 	return Horizontal(ra, dec, LST(jd, site.Lon), site.Lat)
 }
+
+// EclipticPoint returns the right ascension and declination in degrees, on the
+// mean equator and equinox of the date given by jd, of the point of the
+// ecliptic at ecliptic longitude lon (degrees, measured from the equinox of
+// date). The ecliptic is the path the Sun keeps to, and the planets and the
+// Moon stay within a few degrees of it.
+func EclipticPoint(lon, jd float64) (ra, dec float64) {
+	t := (jd - 2451545.0) / 36525
+	eps := (23.4392911 - 0.0130042*t) * rad
+	return equatorial(lon*rad, 0, eps)
+}

@@ -391,9 +391,11 @@ func main() {
 	figureCheck.SetChecked(sky.Figures())
 	starNameCheck := widget.NewCheck("Star names", sky.SetStarNames)
 	starNameCheck.SetChecked(sky.StarNames())
+	eclipticCheck := widget.NewCheck("Ecliptic", sky.SetEcliptic)
+	eclipticCheck.SetChecked(sky.Ecliptic())
 
 	// Time controls fill one row. The place fields stay hidden until asked
-	// for, and the status line shares a row with the grid, constellation and star name switches, so the sky
+	// for, and the status line shares a row with the grid, ecliptic, constellation and star name switches, so the sky
 	// gets nearly all of the window.
 	placeRow := container.NewGridWithColumns(4,
 		labelled("Name", nameEntry),
@@ -538,7 +540,7 @@ func main() {
 	searchEntry.OnSubmitted = func(string) { doFind() }
 	searchRow := container.NewBorder(nil, nil, container.NewHBox(placeButton, nightButton), widget.NewButton("Find", doFind), searchEntry)
 
-	statusRow := container.NewBorder(nil, nil, nil, container.NewHBox(starNameCheck, figureCheck, gridCheck), status)
+	statusRow := container.NewBorder(nil, nil, nil, container.NewHBox(starNameCheck, figureCheck, eclipticCheck, gridCheck), status)
 	controls := container.NewVBox(placePanel, nightBox, timeRow, searchRow, statusRow)
 	w.SetContent(container.NewBorder(nil, controls, nil, nil, sky))
 	w.Resize(fyne.NewSize(1100, 900))
