@@ -51,6 +51,13 @@ const (
 	planetFadeMag = 3.0
 )
 
+// horizonSlack is how far below the horizon, in degrees, a star or planet is
+// still drawn: the half minute it can be out by at its rise or set time, which
+// is listed to the nearest minute (it climbs or sinks up to a quarter of a
+// degree a minute). It is what lets the sky shown at a listed rise or set have
+// the thing on the horizon.
+const horizonSlack = 0.13
+
 func (s *Sky) setPlanets(jd float64) {
 	lst := astro.LST(jd, s.site.Lon)
 	for p := astro.Mercury; p < astro.NumPlanets; p++ {
@@ -72,7 +79,7 @@ func planetRadius(mag float64) float64 {
 // for a star.
 func (s *Sky) planetVisibility(p astro.Planet, sunLimit float64, ml *moonlight) float64 {
 	pl := &s.planets[p]
-	if pl.alt < 0 {
+	if pl.alt < -horizonSlack {
 		return 0
 	}
 	return s.starVisibility(math.Min(pl.Magnitude, planetFadeMag), pl.dir, sunLimit, ml)
@@ -82,7 +89,7 @@ func (s *Sky) planetVisibility(p astro.Planet, sunLimit float64, ml *moonlight) 
 // radius of its disc in pixels, for a given zoom factor. ok is false when it
 // is below the horizon or out of the projection.
 func (s *Sky) planetOnScreen(p *projection, pl astro.Planet, zoom float64) (x, y, rad float64, ok bool) {
-	if s.planets[pl].alt < 0 {
+	if s.planets[pl].alt < -horizonSlack {
 		return 0, 0, 0, false
 	}
 	x, y, ok = p.project(s.planets[pl].dir)
@@ -182,17 +189,23 @@ func (r *renderer) planetNameObjects(p *projection, pl *placer) []fyne.CanvasObj
 		txt.TextStyle = fyne.TextStyle{Bold: true}
 		ms := txt.MinSize()
 		tw, th := float64(ms.Width), float64(ms.Height)
-		gap := c.rad + planetRing*zoom + 4
-		d := gap * 0.75
-		spots := [][2]float64{
-			{c.x + gap, c.y - th/2},
-			{c.x - gap - tw, c.y - th/2},
-			{c.x + d, c.y - d - th},
-			{c.x - d - tw, c.y - d - th},
-			{c.x + d, c.y + d},
-			{c.x - d - tw, c.y + d},
-			{c.x - tw/2, c.y - gap - th},
-			{c.x - tw/2, c.y + gap},
+		// Places round the planet, nearest first and then a little further
+		// out, so that a planet on the horizon, with the grid's degrees and the
+		// compass letters about it, still finds room for its name.
+		var spots [][2]float64
+		for _, reach := range []float64{1, 2.4} {
+			gap := (c.rad + planetRing*zoom + 4) * reach
+			d := gap * 0.75
+			spots = append(spots, [][2]float64{
+				{c.x + gap, c.y - th/2},
+				{c.x - gap - tw, c.y - th/2},
+				{c.x + d, c.y - d - th},
+				{c.x - d - tw, c.y - d - th},
+				{c.x + d, c.y + d},
+				{c.x - d - tw, c.y + d},
+				{c.x - tw/2, c.y - gap - th},
+				{c.x - tw/2, c.y + gap},
+			}...)
 		}
 		bestI, bestCost := -1, math.Inf(1)
 		for i, sp := range spots {

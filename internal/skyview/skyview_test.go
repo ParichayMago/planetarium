@@ -803,7 +803,8 @@ func TestSunIsDrawnAtTheListedSunsetAndGoneAfter(t *testing.T) {
 
 func TestStarsJustBelowTheHorizonAreLiftedIntoView(t *testing.T) {
 	// Refraction lifts a star by about half a degree at the horizon: those up
-	// to about 0.5° below it are drawn, just above it, and none lower.
+	// to about 0.6° below it are drawn, just above it, and none lower than
+	// about 0.7° (the slack of horizonSlack lets in one a hair lower).
 	s := newTestSky(t)
 	jd := astro.JulianDate(s.when)
 	lst := astro.LST(jd, s.site.Lon)
@@ -822,7 +823,7 @@ func TestStarsJustBelowTheHorizonAreLiftedIntoView(t *testing.T) {
 		switch {
 		case alt < 0 && alt > -0.5 && shown:
 			lifted++
-		case alt < -0.7 && shown:
+		case alt < -0.85 && shown:
 			tooLow++
 		}
 	}
@@ -830,10 +831,12 @@ func TestStarsJustBelowTheHorizonAreLiftedIntoView(t *testing.T) {
 		t.Error("no star just below the horizon was lifted into view")
 	}
 	if tooLow != 0 {
-		t.Errorf("%d stars more than 0.7° below the horizon are drawn", tooLow)
+		t.Errorf("%d stars more than 0.85° below the horizon are drawn", tooLow)
 	}
+	// A star is drawn down to horizonSlack below the horizon, so that it is
+	// there at its rise or set time listed to the nearest minute.
 	for _, v := range s.visible {
-		if v.dir[2] < -1e-9 {
+		if v.dir[2] < -math.Sin(horizonSlack*math.Pi/180)-1e-9 {
 			t.Fatalf("a star is drawn below the horizon: %v", v.dir)
 		}
 	}

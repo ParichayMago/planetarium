@@ -1,6 +1,7 @@
 package skyview
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -300,11 +301,11 @@ func TestPassageLinesCases(t *testing.T) {
 	p.Sets = []time.Time{at(12, 5), at(9, 47).Add(24 * time.Hour)}
 	p.Transits = []night.Transit{{Time: at(23, 10), Alt: 36.34}, {Time: at(5, 0).Add(24 * time.Hour), Alt: -4}}
 	got := passageLines(p, loc)
-	if got[1] != "Sets 12:05, rises 22:25, sets Tue 09:47" {
-		t.Errorf("events line %q", got[1])
+	if strings.Join(got[1:4], "|") != "Sets 12:05|Rises 22:25|Sets Tue 09:47" {
+		t.Errorf("event lines %q", got[1:4])
 	}
-	if got[2] != "Transits 23:10, 36.3° above the horizon; Tue 05:00, 4.0° below the horizon" {
-		t.Errorf("transit line %q", got[2])
+	if got[4] != "Transits 23:10, 36.3° above the horizon; Tue 05:00, 4.0° below the horizon" {
+		t.Errorf("transit line %q", got[4])
 	}
 }
 
@@ -372,14 +373,23 @@ func TestBestViewLines(t *testing.T) {
 	}
 }
 
-// bestLine finds the card's last line, laid out, and returns its centre.
-func cardLinkCentre(t *testing.T, s *Sky) (x, y float64) {
+// linkOfKind lays the card out and returns its first link of a kind.
+func linkOfKind(t *testing.T, s *Sky, kind linkKind) *cardLink {
 	t.Helper()
 	laidOut(s)
-	if s.cardLink == nil {
-		t.Fatalf("the card has no link:\n%s", infoText(s))
+	for _, l := range s.cardLinkBoxes {
+		if l.kind == kind {
+			return l
+		}
 	}
-	b := s.cardLink.box
+	t.Fatalf("the card has no link of kind %d:\n%s", kind, infoText(s))
+	return nil
+}
+
+// cardLinkCentre is the middle of the card's best-view link.
+func cardLinkCentre(t *testing.T, s *Sky) (x, y float64) {
+	t.Helper()
+	b := linkOfKind(t, s, linkBest).box
 	return float64(b.pos.X + b.size.Width/2), float64(b.pos.Y + b.size.Height/2)
 }
 
@@ -420,8 +430,8 @@ func TestClickingTheBestViewTimeShowsTheSkyThen(t *testing.T) {
 		t.Errorf("card after the jump:\n%s", got)
 	}
 	laidOut(s)
-	if s.cardLink == nil || !s.cardLink.at.Equal(want) {
-		t.Errorf("link after the jump: %+v", s.cardLink)
+	if l := linkOfKind(t, s, linkBest); !l.at.Equal(want) {
+		t.Errorf("link after the jump: %+v", l)
 	}
 }
 
@@ -429,10 +439,10 @@ func TestBestViewLinkDefaultsToMovingTheSkyAndIgnoresOtherClicks(t *testing.T) {
 	s := newTestSky(t)
 	s.selected = selection{kind: selPlanet, planet: astro.Saturn}
 	x, y := cardLinkCentre(t, s)
-	b := s.cardLink.box
-	// A click on the card's title is not the link.
-	if s.followLink(float64(b.pos.X), float64(b.pos.Y)-40) {
-		t.Error("followed the link from above it")
+	b := linkOfKind(t, s, linkBest).box
+	// A click on the card's title is not a link.
+	if s.followLink(float64(b.pos.X+10), 22) {
+		t.Error("followed a link from the card's title")
 	}
 	if !s.Time().Equal(time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC)) {
 		t.Fatalf("time moved to %v", s.Time())
@@ -455,13 +465,195 @@ func TestBestViewLinkDefaultsToMovingTheSkyAndIgnoresOtherClicks(t *testing.T) {
 	}
 }
 
-func TestNoLinkWhenThereIsNoBestViewToGoTo(t *testing.T) {
+func TestNoLinkWhenThereIsNothingToGoTo(t *testing.T) {
 	s := newTestSky(t)
-	for _, sel := range []selection{{kind: selMoon}, {kind: selSun}, {kind: selNone}} {
+	for _, sel := range []selection{{kind: selSun}, {kind: selNone}} {
 		s.selected = sel
 		laidOut(s)
-		if s.cardLink != nil {
-			t.Errorf("selection %v has a link:\n%s", sel.kind, infoText(s))
+		if len(s.cardLinkBoxes) != 0 {
+			t.Errorf("selection %v has links:\n%s", sel.kind, infoText(s))
 		}
+	}
+	// The Moon is a crescent that is down all the dark hours: it can be
+	// followed to its rising and setting, but has no best view to go to.
+	s.selected = selection{kind: selMoon}
+	laidOut(s)
+	var rise, set, best int
+	for _, l := range s.cardLinkBoxes {
+		switch l.kind {
+		case linkRise:
+			rise++
+		case linkSet:
+			set++
+		case linkBest:
+			best++
+		}
+	}
+	if rise != 1 || set != 1 || best != 0 {
+		t.Errorf("Moon links: %d rises, %d sets, %d best:\n%s", rise, set, best, infoText(s))
+	}
+}
+
+func TestClickingVenusRisingShowsItOnTheHorizon(t *testing.T) {
+	s := newTestSky(t) // Hexham, 21:00 on Mon 7 Dec, with Venus well below the horizon
+	s.SetView(View{Az: 180, Alt: 22, FOV: 100})
+	s.selected = selection{kind: selPlanet, planet: astro.Venus}
+	var gotLabel string
+	s.SetOnJump(func(label string, at time.Time) {
+		gotLabel = label
+		s.SetTime(at)
+	})
+	l := linkOfKind(t, s, linkRise)
+	if !strings.HasPrefix(infoText(s), "Venus\n") {
+		t.Fatalf("card:\n%s", infoText(s))
+	}
+	x, y := float64(l.box.pos.X+l.box.size.Width/2), float64(l.box.pos.Y+l.box.size.Height/2)
+	if !s.followLink(x, y) {
+		t.Fatal("click on the rise time not followed")
+	}
+	if gotLabel != "Venus rising" || !s.Time().Equal(l.at) {
+		t.Errorf("jumped as %q to %v, want Venus rising at %v", gotLabel, s.Time(), l.at)
+	}
+	if s.Selected() != "Venus" {
+		t.Errorf("selected %q", s.Selected())
+	}
+	// It is on the horizon, in the east-south-east before dawn, and the view
+	// has turned to face that way with the horizon along the bottom.
+	alt, az, _ := s.Planet(astro.Venus)
+	if math.Abs(alt) > 0.15 {
+		t.Errorf("Venus is %.2f° from the horizon at its rising", alt)
+	}
+	if az < 100 || az > 130 {
+		t.Errorf("Venus rises at azimuth %.1f°, want about south-east of east", az)
+	}
+	v := s.View()
+	near(t, "view azimuth", math.Mod(v.Az-az+540, 360)-180, 0, 1e-6)
+	near(t, "view altitude", v.Alt, 22, 1e-9)
+	near(t, "field of view", v.FOV, 100, 1e-9)
+	// And drawn there, named and coloured, in the middle of the window by the horizon.
+	proj := newProjection(s.view, 1000, 700)
+	px, py, _, ok := s.planetOnScreen(&proj, astro.Venus, 1)
+	if !ok {
+		t.Fatal("Venus is not on screen")
+	}
+	if math.Abs(px-500) > 1 || py < 450 || py > 650 {
+		t.Errorf("Venus at (%.0f, %.0f), want in the middle of the window just above its bottom", px, py)
+	}
+	if proj.horizonTerm(px, py+30) >= 0 || proj.horizonTerm(px, py-30) <= 0 {
+		t.Error("the horizon is not in view round Venus")
+	}
+	if _, ok := planetLabels(s)["Venus"]; !ok {
+		t.Error("Venus not named at its rising")
+	}
+	px2 := renderPixels(s).RGBAAt(int(px), int(py))
+	if px2.R < 0xd0 || px2.G < 0xc0 {
+		t.Errorf("pixel at Venus is %v, want a cream disc", px2)
+	}
+}
+
+func TestClickingSettingTurnsTheViewToWhereItGoesDown(t *testing.T) {
+	s := newTestSky(t)
+	s.SetView(View{Az: 20, Alt: 50, FOV: 40})
+	s.selected = selection{kind: selPlanet, planet: astro.Saturn}
+	l := linkOfKind(t, s, linkSet)
+	if !s.followLink(float64(l.box.pos.X+2), float64(l.box.pos.Y+2)) {
+		t.Fatal("click on the set time not followed")
+	}
+	if !s.Time().Equal(l.at) {
+		t.Errorf("sky shows %v, want %v", s.Time(), l.at)
+	}
+	alt, az, _ := s.Planet(astro.Saturn)
+	if math.Abs(alt) > 0.15 {
+		t.Errorf("Saturn is %.2f° up at its setting", alt)
+	}
+	if az < 265 || az > 285 {
+		t.Errorf("Saturn sets at azimuth %.1f°, want north of west", az)
+	}
+	v := s.View()
+	near(t, "view azimuth", math.Mod(v.Az-az+540, 360)-180, 0, 1e-6)
+	// A narrower field of view keeps the horizon in view by tilting less.
+	near(t, "view altitude", v.Alt, 0.22*40, 1e-9)
+	near(t, "field of view", v.FOV, 40, 1e-9)
+	proj := newProjection(s.view, 1000, 700)
+	px, py, _, ok := s.planetOnScreen(&proj, astro.Saturn, 1)
+	if !ok || proj.horizonTerm(px, py+30) >= 0 {
+		t.Errorf("Saturn at (%.0f, %.0f) ok %v with the horizon not just below it", px, py, ok)
+	}
+}
+
+// Whatever is clicked at its rising or setting is on the horizon, and drawn.
+func TestEveryListedRiseAndSetIsOnTheHorizonAndDrawn(t *testing.T) {
+	s := newTestSky(t)
+	hexham := s.site
+	sydney := astro.Site{Lat: -33.87, Lon: 151.21}
+	loc, err := time.LoadLocation("Australia/Sydney")
+	if err != nil {
+		t.Skip("no zone database")
+	}
+	type target struct {
+		name string
+		sel  selection
+	}
+	targets := []target{{"Moon", selection{kind: selMoon}}}
+	for p := astro.Mercury; p < astro.NumPlanets; p++ {
+		targets = append(targets, target{p.String(), selection{kind: selPlanet, planet: p}})
+	}
+	for _, hr := range []int{2491, 2061, 7001, 5340, 424} { // Sirius, Betelgeuse, Vega, Arcturus, Polaris
+		targets = append(targets, target{fmt.Sprintf("HR %d", hr), selection{kind: selStar, star: hrIndex(t, s, hr)}})
+	}
+	checked := 0
+	for _, place := range []struct {
+		site astro.Site
+		loc  *time.Location
+	}{{hexham, time.UTC}, {sydney, loc}} {
+		s.SetPlace(place.site, "test", place.loc)
+		for _, day := range []int{3, 11, 19, 27} {
+			s.SetTime(time.Date(2026, 12, day, 21, 0, 0, 0, place.loc))
+			for _, tg := range targets {
+				s.selected = tg.sel
+				laidOut(s)
+				for i := 0; i < len(s.cardLinkBoxes); i++ {
+					if s.cardLinkBoxes == nil {
+						laidOut(s)
+					}
+					l := s.cardLinkBoxes[i]
+					if l.kind == linkBest {
+						continue
+					}
+					at := s.when
+					s.followLink(float64(l.box.pos.X+1), float64(l.box.pos.Y+1))
+					if !s.Time().Equal(l.at) {
+						t.Fatalf("%s %v: jumped to %v", tg.name, l.at, s.Time())
+					}
+					checked++
+					where := fmt.Sprintf("%s at %v (%s, %d Dec)", tg.name, l.at.In(place.loc).Format("15:04"), l.label, day)
+					switch tg.sel.kind {
+					case selPlanet:
+						alt := s.planets[tg.sel.planet].alt
+						if math.Abs(alt) > 0.15 {
+							t.Errorf("%s: %.3f° from the horizon", where, alt)
+						}
+						if s.planetVisibility(tg.sel.planet, faintLimit+1.5, nil) <= 0 {
+							t.Errorf("%s: not drawn", where)
+						}
+					case selMoon:
+						if top := s.moonApp + astro.MoonRadius(s.moonDist); math.Abs(top) > 0.2 {
+							t.Errorf("%s: upper edge %.3f° from the horizon", where, top)
+						}
+					case selStar:
+						jd := astro.JulianDate(l.at)
+						alt, _, up := starAltAz(s.stars[tg.sel.star], jd, astro.LST(jd, place.site.Lon), place.site.Lat)
+						if math.Abs(alt) > 0.15 || !up {
+							t.Errorf("%s: %.3f° from the horizon, drawn %v", where, alt, up)
+						}
+					}
+					s.SetTime(at)
+					laidOut(s)
+				}
+			}
+		}
+	}
+	if checked < 150 {
+		t.Errorf("only %d rises and sets checked", checked)
 	}
 }

@@ -15,7 +15,6 @@ import (
 
 	"planetarium/internal/astro"
 	"planetarium/internal/catalog"
-	"planetarium/internal/night"
 )
 
 const faintLimit = 6.5 // magnitude at which stars are barely drawn
@@ -83,13 +82,13 @@ type Sky struct {
 
 	planets [astro.NumPlanets]planetState
 
-	passageKey  string   // what passageText was worked out for
-	passageText []string // rise, transit and set lines for the selection
-	passagePeak night.Peak
+	passageKey   string        // what passageText was worked out for
+	passageText  []string      // rise, transit and set lines for the selection
+	passageLinks []passageLink // which of those lines name a moment
 
-	cardLink *cardLink // the clickable line of the card, as last laid out
-	overLink bool      // the pointer is over it
-	onJump   func(label string, t time.Time)
+	cardLinkBoxes []*cardLink // the clickable lines of the card, as last laid out
+	overLink      bool        // the pointer is over one
+	onJump        func(label string, t time.Time)
 }
 
 // New returns a sky for the given stars and place. label names the place and
@@ -166,7 +165,7 @@ func (s *Sky) setTime(t time.Time) {
 
 // starAltAz returns where a star appears in the sky: its altitude, with
 // refraction, and azimuth in degrees. ok is false when it is below the
-// horizon.
+// horizon, give or take horizonSlack.
 func starAltAz(st catalog.Star, jd, lst, lat float64) (alt, az float64, ok bool) {
 	ra, dec := astro.Precess(st.RA, st.Dec, jd)
 	alt, az = astro.Horizontal(ra, dec, lst, lat)
@@ -175,7 +174,7 @@ func starAltAz(st catalog.Star, jd, lst, lat float64) (alt, az float64, ok bool)
 	}
 	// Refraction lifts a star just below the horizon into view.
 	alt = astro.Apparent(alt)
-	return alt, az, alt >= 0
+	return alt, az, alt >= -horizonSlack
 }
 
 // Dragged turns the view as if the sky were grabbed and pulled.
@@ -379,7 +378,7 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	size := r.size
 	var objs []fyne.CanvasObject
 	s.nameHits = nil
-	s.cardLink = nil
+	s.cardLinkBoxes = nil
 	if size.Width <= 0 {
 		return objs
 	}

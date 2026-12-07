@@ -45,6 +45,9 @@ var (
 	linkCol      = color.NRGBA{R: 0x8c, G: 0xc8, B: 0xff, A: 0xff}
 )
 
+// linkSuffix says what a link takes the clock to, after the name of the thing.
+var linkSuffix = map[linkKind]string{linkBest: " at its best", linkRise: " rising", linkSet: " setting"}
+
 // Tapped identifies what was clicked: a star, a constellation (by its name or a
 // line of its figure), the Sun or the Moon is selected and described, and a click on empty sky clears the selection.
 func (s *Sky) Tapped(e *fyne.PointEvent) {
@@ -328,14 +331,17 @@ func (r *renderer) selectionObjects(p *projection) (card []fyne.CanvasObject, ri
 	}
 	var texts []*canvas.Text
 	width, height := float32(0), float32(0)
-	best, linked := s.bestViewTime()
+	links := map[int]passageLink{}
+	for _, l := range s.cardLinks(len(lines)) {
+		links[l.line] = l
+	}
 	for i, l := range lines {
 		col, size := color.Color(textCol), float32(13)
 		style := fyne.TextStyle{}
 		if i == 0 {
 			col, size, style = cardTitleCol, 16, fyne.TextStyle{Bold: true}
 		}
-		if linked && i == len(lines)-1 {
+		if _, ok := links[i]; ok {
 			col = linkCol
 		}
 		txt := canvas.NewText(l, col)
@@ -357,12 +363,15 @@ func (r *renderer) selectionObjects(p *projection) (card []fyne.CanvasObject, ri
 		txt.Move(fyne.NewPos(pos.X+pad+txt.Position().X, pos.Y+pad+txt.Position().Y))
 		card = append(card, txt)
 	}
-	// The last line is a link when it names a moment: underlined, and a click
-	// on it takes the clock there with this still selected.
-	if linked {
-		txt := texts[len(texts)-1]
+	// Lines that name a moment are links: underlined, and a click on one takes
+	// the clock there with this still selected.
+	for i, txt := range texts {
+		l, ok := links[i]
+		if !ok {
+			continue
+		}
 		ms := txt.MinSize()
-		s.cardLink = &cardLink{box: textBox{txt.Position(), ms}, label: lines[0] + " at its best", at: best}
+		s.cardLinkBoxes = append(s.cardLinkBoxes, &cardLink{box: textBox{txt.Position(), ms}, label: lines[0] + linkSuffix[l.kind], kind: l.kind, at: l.at})
 		y := txt.Position().Y + ms.Height - 3
 		under := canvas.NewLine(linkCol)
 		under.StrokeWidth = 1

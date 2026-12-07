@@ -51,15 +51,38 @@ func (s *Sky) passageInfo() []string {
 	key := fmt.Sprintf("%v %d %v %s", s.selected, start.Unix(), s.site, s.loc)
 	if key != s.passageKey {
 		p := night.ComputePassage(s.when, s.site, s.loc, tr)
-		s.passageKey, s.passageText, s.passagePeak = key, passageLines(p, s.loc), p.Peak
+		s.passageKey = key
+		s.passageText, s.passageLinks = passageContent(p, s.loc)
 	}
 	return s.passageText
+}
+
+// linkKind says what clicking a line of the card does.
+type linkKind int
+
+const (
+	linkBest linkKind = iota // show the sky at the best view
+	linkRise                 // show the sky at a rising, facing the horizon where it comes up
+	linkSet                  // the same at a setting
+)
+
+// passageLink marks a line of a passage as one that takes the clock to a moment.
+type passageLink struct {
+	line int // index in the passage's lines
+	kind linkKind
+	at   time.Time
 }
 
 // passageLines writes a passage as card lines. Times are in loc and carry the
 // weekday when they fall on a day after the night's evening, as in the night
 // list.
 func passageLines(p night.Passage, loc *time.Location) []string {
+	lines, _ := passageContent(p, loc)
+	return lines
+}
+
+// passageContent is passageLines with the lines that name a moment to go to.
+func passageContent(p night.Passage, loc *time.Location) ([]string, []passageLink) {
 	evening := p.Start.In(loc)
 	clock := func(t time.Time) string {
 		lt := t.In(loc)
@@ -69,17 +92,19 @@ func passageLines(p night.Passage, loc *time.Location) []string {
 		return lt.Format("15:04")
 	}
 	lines := []string{"Night of " + evening.Format("Mon 2 Jan") + " (noon to noon)"}
+	var links []passageLink
 
 	type event struct {
 		verb string
+		kind linkKind
 		at   time.Time
 	}
 	var events []event
 	for _, t := range p.Rises {
-		events = append(events, event{"rises", t})
+		events = append(events, event{"Rises", linkRise, t})
 	}
 	for _, t := range p.Sets {
-		events = append(events, event{"sets", t})
+		events = append(events, event{"Sets", linkSet, t})
 	}
 	sort.Slice(events, func(i, j int) bool { return events[i].at.Before(events[j].at) })
 	if len(events) == 0 {
@@ -88,12 +113,10 @@ func passageLines(p night.Passage, loc *time.Location) []string {
 		} else {
 			lines = append(lines, "Below the horizon all night: no rise or set")
 		}
-	} else {
-		var parts []string
-		for _, e := range events {
-			parts = append(parts, e.verb+" "+clock(e.at))
-		}
-		lines = append(lines, upperFirst(strings.Join(parts, ", ")))
+	}
+	for _, e := range events {
+		links = append(links, passageLink{len(lines), e.kind, e.at})
+		lines = append(lines, e.verb+" "+clock(e.at))
 	}
 
 	var transits []string
@@ -107,7 +130,10 @@ func passageLines(p night.Passage, loc *time.Location) []string {
 	if len(transits) > 0 {
 		lines = append(lines, "Transits "+strings.Join(transits, "; "))
 	}
-	return append(lines, bestViewLine(p, clock))
+	if p.Peak.Alt >= 0 {
+		links = append(links, passageLink{len(lines), linkBest, p.Peak.Time})
+	}
+	return append(lines, bestViewLine(p, clock)), links
 }
 
 // bestViewLine says how high the thing gets between dusk and dawn and when,
@@ -130,46 +156,57 @@ func bestViewLine(p night.Passage, clock func(time.Time) string) string {
 	return line + " (" + span + ")"
 }
 
-func upperFirst(s string) string {
-	if s == "" || s[0] < 'a' || s[0] > 'z' {
-		return s
+// cardLinks are the lines of the selection's card that name a moment, with
+// their indices moved to a card of n lines, whose last lines are the passage.
+func (s *Sky) cardLinks(n int) []passageLink {
+	if _, ok := s.track(); !ok || len(s.passageInfo()) == 0 {
+		return nil
 	}
-	return string(s[0]-('a'-'A')) + s[1:]
+	links := make([]passageLink, len(s.passageLinks))
+	for i, l := range s.passageLinks {
+		l.line += n - len(s.passageText)
+		links[i] = l
+	}
+	return links
 }
 
-// bestViewTime is the moment of the selection's best view tonight, which the
-// last line of its card gives. It is false when the card has no such line or
-// the selection never gets above the horizon.
-func (s *Sky) bestViewTime() (time.Time, bool) {
-	if len(s.passageInfo()) == 0 || s.passagePeak.Alt < 0 {
-		return time.Time{}, false
-	}
-	return s.passagePeak.Time, true
-}
-
-// cardLink is the line of the card that takes the clock to a moment when
+// cardLink is a line of the card that takes the clock to a moment when
 // clicked, with where it is on the widget.
 type cardLink struct {
 	box   textBox
 	label string
+	kind  linkKind
 	at    time.Time
 }
 
 func (l *cardLink) contains(x, y float64) bool {
-	return l != nil && x >= float64(l.box.pos.X) && x <= float64(l.box.pos.X+l.box.size.Width) &&
+	return x >= float64(l.box.pos.X) && x <= float64(l.box.pos.X+l.box.size.Width) &&
 		y >= float64(l.box.pos.Y) && y <= float64(l.box.pos.Y+l.box.size.Height)
+}
+
+func (s *Sky) linkAt(x, y float64) *cardLink {
+	for _, l := range s.cardLinkBoxes {
+		if l.contains(x, y) {
+			return l
+		}
+	}
+	return nil
 }
 
 // SetOnJump says what to do when a link on the card is clicked: show the
 // moment it names, and say why. Without it the sky just moves its own time.
 func (s *Sky) SetOnJump(fn func(label string, t time.Time)) { s.onJump = fn }
 
-// followLink acts on a click at (x, y) if it is on the card's link, and says
-// whether it was.
+// followLink acts on a click at (x, y) if it is on one of the card's links,
+// and says whether it was. A rising or setting turns the view to face where the
+// thing is then, with the horizon in view.
 func (s *Sky) followLink(x, y float64) bool {
-	l := s.cardLink
-	if !l.contains(x, y) {
+	l := s.linkAt(x, y)
+	if l == nil {
 		return false
+	}
+	if l.kind != linkBest {
+		s.faceHorizonAt(l.at)
 	}
 	if s.onJump != nil {
 		s.onJump(l.label, l.at)
@@ -179,15 +216,32 @@ func (s *Sky) followLink(x, y float64) bool {
 	return true
 }
 
+// horizonViewAlt is how high, as a fraction of the field of view, the middle
+// of the view is put to show the horizon along the bottom: the default view's.
+const horizonViewAlt = 0.22
+
+// faceHorizonAt turns the view to the way the selection lies at t, tilted to
+// keep the horizon in the window. The field of view stays as it is.
+func (s *Sky) faceHorizonAt(t time.Time) {
+	tr, ok := s.track()
+	if !ok {
+		return
+	}
+	jd := astro.JulianDate(t)
+	ra, dec, _ := tr.Position(jd)
+	_, az := astro.Horizontal(ra, dec, astro.LST(jd, s.site.Lon), s.site.Lat)
+	s.view = View{Az: az, Alt: horizonViewAlt * s.view.FOV, FOV: s.view.FOV}.Clamped()
+}
+
 // MouseIn, MouseMoved and MouseOut turn the pointer into a hand over the
-// card's link.
+// card's links.
 func (s *Sky) MouseIn(e *desktop.MouseEvent) { s.MouseMoved(e) }
 func (s *Sky) MouseMoved(e *desktop.MouseEvent) {
-	s.overLink = s.cardLink.contains(float64(e.Position.X), float64(e.Position.Y))
+	s.overLink = s.linkAt(float64(e.Position.X), float64(e.Position.Y)) != nil
 }
 func (s *Sky) MouseOut() { s.overLink = false }
 
-// Cursor is a pointing hand over the card's link.
+// Cursor is a pointing hand over a link on the card.
 func (s *Sky) Cursor() desktop.Cursor {
 	if s.overLink {
 		return desktop.PointerCursor
