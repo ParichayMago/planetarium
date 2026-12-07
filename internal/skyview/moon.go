@@ -9,7 +9,6 @@ import (
 )
 
 const (
-	moonRadiusKm = 1737.4
 	// moonMinRadius is the radius in logical pixels the Moon is drawn at in a
 	// wide view, where its true half-degree would be too small to show a phase.
 	moonMinRadius = 12
@@ -20,7 +19,7 @@ const (
 
 // moonRadiusDeg is the Moon's angular radius at its current distance.
 func (s *Sky) moonRadiusDeg() float64 {
-	return math.Asin(moonRadiusKm/s.moonDist) * 180 / math.Pi
+	return astro.MoonRadius(s.moonDist)
 }
 
 // moonDisc says where the Moon is on screen: its centre and radius in pixels,

@@ -117,3 +117,26 @@ func TestMoonPhaseName(t *testing.T) {
 		}
 	}
 }
+
+func TestMoonRadiusAndHorizontal(t *testing.T) {
+	near(t, "radius at the mean distance", MoonRadius(384400), 0.2589, 0.001)
+	near(t, "radius at perigee", MoonRadius(357000), 0.2788, 0.001)
+
+	// The helpers agree with doing the steps by hand.
+	site := Site{Lat: 54.97, Lon: -2.10}
+	jd := JulianDate(time.Date(2026, 12, 16, 18, 30, 0, 0, time.UTC))
+	alt, az, dist := MoonHorizontal(jd, site)
+	lst := LST(jd, site.Lon)
+	ra, dec, d := MoonEquatorial(jd)
+	ra, dec = Topocentric(ra, dec, d, lst, site.Lat)
+	wantAlt, wantAz := Horizontal(ra, dec, lst, site.Lat)
+	near(t, "alt", alt, wantAlt, 1e-9)
+	near(t, "az", az, wantAz, 1e-9)
+	near(t, "dist", dist, d, 1e-9)
+
+	sra, sdec := Sun(jd)
+	sAlt, sAz := Horizontal(sra, sdec, lst, site.Lat)
+	gotAlt, gotAz := SunHorizontal(jd, site)
+	near(t, "sun alt", gotAlt, sAlt, 1e-9)
+	near(t, "sun az", gotAz, sAz, 1e-9)
+}

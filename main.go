@@ -20,6 +20,7 @@ import (
 	"planetarium/internal/astro"
 	"planetarium/internal/catalog"
 	"planetarium/internal/clock"
+	"planetarium/internal/night"
 	"planetarium/internal/place"
 	"planetarium/internal/skyview"
 	"planetarium/internal/timeinput"
@@ -95,7 +96,8 @@ func main() {
 	w := a.NewWindow("Planetarium")
 
 	now := time.Now()
-	sky := skyview.New(stars, astro.Site{Lat: here.Lat, Lon: here.Lon}, placeLabel(here), loc, now)
+	site := astro.Site{Lat: here.Lat, Lon: here.Lon}
+	sky := skyview.New(stars, site, placeLabel(here), loc, now)
 
 	// These are only touched on the UI thread. live means the sky follows the
 	// clock. Typing in a time field stops that so the ticker can't overwrite
@@ -109,9 +111,11 @@ func main() {
 	status := widget.NewLabel("")
 
 	// show draws t and keeps the clock at the same moment.
+	var refreshNight func()
 	show := func(t time.Time) {
 		clk.Set(t)
 		sky.SetTime(t)
+		refreshNight()
 	}
 
 	// Time controls.
@@ -211,8 +215,10 @@ func main() {
 			return
 		}
 		loc = newLoc
-		sky.SetPlace(astro.Site{Lat: p.Lat, Lon: p.Lon}, placeLabel(p), loc)
+		site = astro.Site{Lat: p.Lat, Lon: p.Lon}
+		sky.SetPlace(site, placeLabel(p), loc)
 		fillTime(sky.Time())
+		refreshNight()
 		if live {
 			status.SetText("Showing the sky now from " + p.Name + ". " + zoneNote())
 		} else if clk.Running() {
@@ -341,7 +347,7 @@ func main() {
 		clk.Nudge(step, n, loc)
 		t := clk.Time()
 		fillTime(t)
-		sky.SetTime(t)
+		show(t)
 		if clk.Running() {
 			status.SetText(runStatus())
 		} else {
@@ -395,8 +401,78 @@ func main() {
 		nudgeButton("+1h", clock.Hour, 1),
 		nudgeButton("+1d", clock.Day, 1))
 	status.Truncation = fyne.TextTruncateEllipsis
-	statusRow := container.NewBorder(nil, nil, placeButton, gridCheck, status)
-	controls := container.NewVBox(placePanel, timeRow, statusRow)
+
+	// The night's times, for the night the sky is showing: buttons that take
+	// the sky to that moment. They are rebuilt only when the night, the place
+	// or the zone changes.
+	nightBox := container.NewVBox()
+	nightBox.Hide()
+	var nightKey string
+	var nightButton *widget.Button
+	jumpTo := func(name string, t time.Time) {
+		live = false
+		stopRun()
+		fillTime(t)
+		show(t)
+		status.SetText(name + ": showing " + t.In(loc).Format(captionTime) + ". Press Now to follow the clock.")
+	}
+	refreshNight = func() {
+		if !nightBox.Visible() {
+			return
+		}
+		start, _ := night.Window(sky.Time(), loc)
+		key := fmt.Sprintf("%d %v %s", start.Unix(), site, loc)
+		if key == nightKey {
+			return
+		}
+		nightKey = key
+		n := night.Compute(sky.Time(), site, loc)
+		const dayFmt = "Mon 2 Jan"
+		buttons := func(events []night.Event, withDay bool) fyne.CanvasObject {
+			row := container.NewHBox()
+			for _, e := range events {
+				label := e.Name + " " + e.Time.In(loc).Format("15:04")
+				if ey, em, ed := e.Time.In(loc).Date(); withDay && (ey != start.Year() || em != start.Month() || ed != start.Day()) {
+					label = e.Name + " " + e.Time.In(loc).Format("Mon 15:04")
+				}
+				e := e
+				row.Add(widget.NewButton(label, func() { jumpTo(e.Name, e.Time) }))
+			}
+			return row
+		}
+		row := func(name string, events []night.Event, withDay bool) fyne.CanvasObject {
+			if len(events) == 0 {
+				return container.NewHBox(widget.NewLabelWithStyle(name, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), widget.NewLabel("none"))
+			}
+			return container.NewBorder(nil, nil, widget.NewLabelWithStyle(name, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), nil, buttons(events, withDay))
+		}
+		objs := []fyne.CanvasObject{
+			widget.NewLabel("Night of " + n.Start.In(loc).Format(dayFmt) + " to " + n.End.In(loc).Format(dayFmt) +
+				" (" + loc.String() + " time). Sunrise and sunset allow for refraction, as in published tables."),
+			row("Evening", n.Evening, false),
+			row("Morning", n.Morning, false),
+			row("Moon", n.Moon, true),
+		}
+		for _, note := range n.Notes {
+			objs = append(objs, widget.NewLabel(note))
+		}
+		nightBox.Objects = objs
+		nightBox.Refresh()
+	}
+	nightButton = widget.NewButton("Night…", func() {
+		if nightBox.Visible() {
+			nightBox.Hide()
+			nightButton.SetText("Night…")
+			return
+		}
+		nightBox.Show()
+		nightButton.SetText("Hide night")
+		nightKey = ""
+		refreshNight()
+	})
+
+	statusRow := container.NewBorder(nil, nil, container.NewHBox(placeButton, nightButton), gridCheck, status)
+	controls := container.NewVBox(placePanel, nightBox, timeRow, statusRow)
 	w.SetContent(container.NewBorder(nil, controls, nil, nil, sky))
 	w.Resize(fyne.NewSize(1100, 900))
 
@@ -421,7 +497,7 @@ func main() {
 				if clk.Running() {
 					m := clk.Advance(t)
 					fillTime(m)
-					sky.SetTime(m)
+					show(m)
 				}
 			})
 		}

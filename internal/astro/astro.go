@@ -115,3 +115,11 @@ func Twilight(sunAlt float64) string {
 	}
 	return "night"
 }
+
+// SunHorizontal returns the altitude and azimuth in degrees of the Sun's
+// centre for an observer at site at the UT Julian Date jd. No refraction is
+// applied.
+func SunHorizontal(jd float64, site Site) (alt, az float64) {
+	ra, dec := Sun(jd)
+	return Horizontal(ra, dec, LST(jd, site.Lon), site.Lat)
+}

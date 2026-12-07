@@ -111,12 +111,9 @@ func (s *Sky) setTime(t time.Time) {
 	s.when = t
 	jd := astro.JulianDate(t)
 	lst := astro.LST(jd, s.site.Lon)
-	sunRA, sunDec := astro.Sun(jd)
-	sunAlt, sunAz := astro.Horizontal(sunRA, sunDec, lst, s.site.Lat)
+	sunAlt, sunAz := astro.SunHorizontal(jd, s.site)
 	s.sunAlt, s.sunDir = sunAlt, direction(sunAlt, sunAz)
-	moonRA, moonDec, moonDist := astro.MoonEquatorial(jd)
-	moonRA, moonDec = astro.Topocentric(moonRA, moonDec, moonDist, lst, s.site.Lat)
-	moonAlt, moonAz := astro.Horizontal(moonRA, moonDec, lst, s.site.Lat)
+	moonAlt, moonAz, moonDist := astro.MoonHorizontal(jd, s.site)
 	s.moonAlt, s.moonDir, s.moonDist = moonAlt, direction(moonAlt, moonAz), moonDist
 	s.moonLit, s.moonPhase, s.moonWaxing = astro.MoonPhase(jd)
 	s.visible = s.visible[:0]

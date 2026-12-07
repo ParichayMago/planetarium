@@ -203,3 +203,21 @@ func MoonPhaseName(lit float64, waxing bool) string {
 	}
 	return way + " gibbous"
 }
+
+// MoonHorizontal returns the altitude and azimuth in degrees of the Moon's
+// centre as seen from the ground at site (so with parallax, and no
+// refraction), and its distance in km, at the UT Julian Date jd.
+func MoonHorizontal(jd float64, site Site) (alt, az, distKm float64) {
+	lst := LST(jd, site.Lon)
+	ra, dec, dist := MoonEquatorial(jd)
+	ra, dec = Topocentric(ra, dec, dist, lst, site.Lat)
+	alt, az = Horizontal(ra, dec, lst, site.Lat)
+	return alt, az, dist
+}
+
+// MoonRadius returns the Moon's angular radius in degrees at a distance in km.
+func MoonRadius(distKm float64) float64 {
+	return math.Asin(moonRadiusKm/distKm) / rad
+}
+
+const moonRadiusKm = 1737.4
