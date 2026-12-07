@@ -64,3 +64,55 @@ func TestHorizontal(t *testing.T) {
 	alt, _ = Horizontal(0, 90, 123, lat)
 	near(t, "pole alt", alt, lat, 1e-9)
 }
+
+func TestSunMeeus(t *testing.T) {
+	// Meeus example 25.a: 1992 Oct 13 0h TD, apparent RA 198.38083°, Dec -7.78507°.
+	ra, dec := Sun(2448908.5)
+	near(t, "RA", ra, 198.38083, 0.005)
+	near(t, "Dec", dec, -7.78507, 0.005)
+}
+
+func TestSunSeasons(t *testing.T) {
+	// Dec is about +23.4 at the June solstice, 0 at the equinox, -23.4 in December.
+	for _, c := range []struct {
+		t    time.Time
+		dec  float64
+		tol  float64
+		name string
+	}{
+		{time.Date(2026, 6, 21, 12, 0, 0, 0, time.UTC), 23.44, 0.05, "June solstice"},
+		{time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC), -23.44, 0.05, "December solstice"},
+		{time.Date(2026, 3, 20, 14, 46, 0, 0, time.UTC), 0, 0.05, "March equinox"},
+	} {
+		_, dec := Sun(JulianDate(c.t))
+		near(t, c.name, dec, c.dec, c.tol)
+	}
+}
+
+func TestSunAltitudeAtHexham(t *testing.T) {
+	// Midwinter noon at 55°N: the Sun peaks near 90-55-22.6 = 12.4° up, due south,
+	// and is well down at midnight.
+	site := Site{Lat: 54.97, Lon: -2.10}
+	alt := func(h, m int) (float64, float64) {
+		jd := JulianDate(time.Date(2026, 12, 7, h, m, 0, 0, time.UTC))
+		ra, dec := Sun(jd)
+		return Horizontal(ra, dec, LST(jd, site.Lon), site.Lat)
+	}
+	a, az := alt(12, 2) // mean noon here is 12:08 UT; the equation of time on 7 Dec is about +6.5 min
+	near(t, "noon altitude", a, 90-54.97-22.7, 0.3)
+	near(t, "noon azimuth", az, 180, 1.5)
+	if a, _ := alt(0, 0); a > -40 {
+		t.Errorf("midnight altitude %.1f, want well below the horizon", a)
+	}
+}
+
+func TestTwilight(t *testing.T) {
+	for alt, want := range map[float64]string{
+		30: "day", 0: "day", -0.1: "civil twilight", -6: "civil twilight", -6.1: "nautical twilight",
+		-12: "nautical twilight", -15: "astronomical twilight", -18: "astronomical twilight", -18.1: "night", -50: "night",
+	} {
+		if got := Twilight(alt); got != want {
+			t.Errorf("Twilight(%v) = %q, want %q", alt, got, want)
+		}
+	}
+}

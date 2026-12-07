@@ -51,6 +51,9 @@ type Sky struct {
 	grid  bool
 
 	visible []visibleStar
+
+	sunDir [3]float64 // unit vector to the Sun (east, north, up)
+	sunAlt float64    // altitude of the Sun's centre, degrees
 }
 
 // New returns a sky for the given stars and place. label names the place and
@@ -101,6 +104,9 @@ func (s *Sky) setTime(t time.Time) {
 	s.when = t
 	jd := astro.JulianDate(t)
 	lst := astro.LST(jd, s.site.Lon)
+	sunRA, sunDec := astro.Sun(jd)
+	sunAlt, sunAz := astro.Horizontal(sunRA, sunDec, lst, s.site.Lat)
+	s.sunAlt, s.sunDir = sunAlt, direction(sunAlt, sunAz)
 	s.visible = s.visible[:0]
 	for _, st := range s.stars {
 		ra, dec := astro.Precess(st.RA, st.Dec, jd)
@@ -190,20 +196,29 @@ func (r *renderer) draw(w, h int) image.Image {
 	s := r.sky
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	p := newProjection(s.view, float64(w), float64(h))
+	day := daylight(s.sunAlt)
+	zenith, ground := skyColourAt(s.sunAlt), groundAt(s.sunAlt)
+	haze := 0.55 * smoothstep(-4, 6, s.sunAlt)
+	horizon, gridCol := lerp3(horizonCol, dayHorizon, day), lerp3(gridColour, white, day)
 
 	for y := 0; y < h; y++ {
 		row := img.Pix[y*img.Stride : y*img.Stride+4*w]
 		for x := 0; x < w; x++ {
 			term := p.horizonTerm(float64(x)+0.5, float64(y)+0.5)
-			base := skyColour
-			if term < 0 {
-				base = groundColour
+			base := ground
+			if term >= 0 {
+				// The daytime sky is paler towards the horizon.
+				base = zenith
+				if haze > 0 {
+					up := math.Max(0, p.unproject(float64(x)+0.5, float64(y)+0.5)[2])
+					base = lerp3(zenith, hazeColour, haze*(1-up)*(1-up)*(1-up))
+				}
 			}
 			// Distance in pixels from the horizon, for a 2px anti-aliased line.
 			d := math.Abs(term) * p.scale / 4
 			if cov := math.Min(1, 1.5+0.5-d); cov > 0 {
 				for i := range base {
-					base[i] += (horizonCol[i] - base[i]) * cov
+					base[i] += (horizon[i] - base[i]) * cov
 				}
 			}
 			row[4*x], row[4*x+1], row[4*x+2], row[4*x+3] = uint8(base[0]), uint8(base[1]), uint8(base[2]), 0xff
@@ -212,7 +227,7 @@ func (r *renderer) draw(w, h int) image.Image {
 
 	if s.grid {
 		step := gridStep(s.view.FOV, float64(r.size.Width))
-		drawGrid(img, gridLines(&p, step), gridColour, 0.5)
+		drawGrid(img, gridLines(&p, step), gridCol, lerp(0.5, 0.4, day))
 	}
 
 	// Stars grow a little as you zoom in, but far more slowly than the sky does.
@@ -230,7 +245,15 @@ func (r *renderer) draw(w, h int) image.Image {
 		if x < -rad-2 || y < -rad-2 || x > float64(w)+rad+2 || y > float64(h)+rad+2 {
 			continue
 		}
-		drawStar(img, x, y, rad, starBrightness(st.mag))
+		if fade := starFade(st.mag, s.sunAlt); fade > 0 {
+			drawStar(img, x, y, rad, starBrightness(st.mag)*fade)
+		}
+	}
+	if s.sunAlt > -0.3 {
+		if x, y, ok := p.project(s.sunDir); ok {
+			glow := 0.35 + 0.65*smoothstep(-0.3, 15, s.sunAlt)
+			drawSun(img, x, y, 6*zoom*pxPerLogical, glow)
+		}
 	}
 	return img
 }
@@ -298,6 +321,16 @@ func (r *renderer) labels() []fyne.CanvasObject {
 		objs = append(objs, r.gridLabelObjects(&p)...)
 	}
 
+	if s.sunAlt > -0.3 {
+		if x, y, ok := p.project(s.sunDir); ok {
+			txt := canvas.NewText("Sun", sunLabelCol)
+			txt.TextSize = 14
+			txt.TextStyle = fyne.TextStyle{Bold: true}
+			txt.Move(fyne.NewPos(float32(x)+14, float32(y)-txt.MinSize().Height/2))
+			objs = append(objs, txt)
+		}
+	}
+
 	title := canvas.NewText(s.label, compassCol)
 	title.TextSize = 15
 	title.TextStyle = fyne.TextStyle{Bold: true}
@@ -306,6 +339,10 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	when := canvas.NewText(s.when.In(s.loc).Format("Mon 2 Jan 2006, 15:04 MST"), textCol)
 	when.TextSize = 13
 	when.Move(fyne.NewPos(10, 6+title.MinSize().Height))
+
+	sun := canvas.NewText(sunCaption(s.sunAlt), textCol)
+	sun.TextSize = 13
+	sun.Move(fyne.NewPos(10, when.Position().Y+when.MinSize().Height))
 
 	v := s.view
 	facing := canvas.NewText(fmt.Sprintf("Facing %s (%.0f°), altitude %.0f°, field of view %.0f°",
@@ -316,7 +353,37 @@ func (r *renderer) labels() []fyne.CanvasObject {
 	hint := canvas.NewText("Drag to look around. Scroll to zoom.", textCol)
 	hint.TextSize = 12
 	hint.Move(fyne.NewPos(10, size.Height-hint.MinSize().Height-6))
-	return append(objs, title, when, facing, hint)
+
+	// By day the corner captions sit on bright sky, so they get a dark
+	// backing to stay readable.
+	if day := daylight(s.sunAlt); day > 0 {
+		backing := color.NRGBA{R: 0x0a, G: 0x10, B: 0x24, A: uint8(0xc0 * day)}
+		top := fyne.NewSize(max(title.MinSize().Width, when.MinSize().Width, sun.MinSize().Width)+16,
+			sun.Position().Y+sun.MinSize().Height+2)
+		bottom := fyne.NewSize(max(facing.MinSize().Width, hint.MinSize().Width)+16,
+			hint.MinSize().Height+facing.MinSize().Height+14)
+		objs = append([]fyne.CanvasObject{
+			backingRect(backing, fyne.NewPos(2, 2), top),
+			backingRect(backing, fyne.NewPos(2, size.Height-bottom.Height-2), bottom),
+		}, objs...)
+	}
+	return append(objs, title, when, sun, facing, hint)
+}
+
+func backingRect(c color.NRGBA, pos fyne.Position, size fyne.Size) *canvas.Rectangle {
+	r := canvas.NewRectangle(c)
+	r.CornerRadius = 4
+	r.Move(pos)
+	r.Resize(size)
+	return r
+}
+
+// sunCaption says how high the Sun is and how dark that makes the sky.
+func sunCaption(alt float64) string {
+	if alt >= 0 {
+		return fmt.Sprintf("Sun %.1f° above the horizon", alt)
+	}
+	return fmt.Sprintf("Sun %.1f° below the horizon: %s", -alt, astro.Twilight(alt))
 }
 
 // gridLabelObjects writes the degrees on the grid lines, skipping any label
@@ -328,7 +395,7 @@ func (r *renderer) gridLabelObjects(p *projection) []fyne.CanvasObject {
 	var placed []fyne.Position
 	var sizes []fyne.Size
 	for _, l := range gridLabels(gridLines(p, step), w, h) {
-		txt := canvas.NewText(l.text, gridTextCol)
+		txt := canvas.NewText(l.text, gridTextColour(r.sky.sunAlt))
 		txt.TextSize = 12
 		ms := txt.MinSize()
 		pos := fyne.NewPos(float32(l.x)-ms.Width/2, float32(l.y)-ms.Height/2)
@@ -367,4 +434,11 @@ func FormatSite(site astro.Site) string {
 		ew, lon = "W", -lon
 	}
 	return fmt.Sprintf("%.2f°%s %.2f°%s", lat, ns, lon, ew)
+}
+
+// gridTextColour is the grid's degree labels' colour: bluish at night,
+// white by day so they stand out against bright sky.
+func gridTextColour(sunAlt float64) color.Color {
+	c := lerp3([3]float64{float64(gridTextCol.R), float64(gridTextCol.G), float64(gridTextCol.B)}, white, daylight(sunAlt))
+	return color.NRGBA{R: uint8(c[0]), G: uint8(c[1]), B: uint8(c[2]), A: 0xff}
 }

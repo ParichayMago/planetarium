@@ -68,3 +68,37 @@ func norm360(x float64) float64 {
 }
 
 func clamp(x float64) float64 { return math.Max(-1, math.Min(1, x)) }
+
+// Sun returns the Sun's apparent right ascension and declination in degrees,
+// on the true equator and equinox of the date given by jd, to about 0.01°
+// (Meeus, Astronomical Algorithms, chapter 25).
+func Sun(jd float64) (ra, dec float64) {
+	t := (jd - 2451545.0) / 36525
+	l0 := 280.46646 + 36000.76983*t + 0.0003032*t*t
+	m := (357.52911 + 35999.05029*t - 0.0001537*t*t) * rad
+	c := (1.914602-0.004817*t-0.000014*t*t)*math.Sin(m) +
+		(0.019993-0.000101*t)*math.Sin(2*m) +
+		0.000289*math.Sin(3*m)
+	omega := (125.04 - 1934.136*t) * rad
+	lambda := (l0 + c - 0.00569 - 0.00478*math.Sin(omega)) * rad
+	eps := (23.4392911 - 0.0130042*t + 0.00256*math.Cos(omega)) * rad
+	ra = norm360(math.Atan2(math.Cos(eps)*math.Sin(lambda), math.Cos(lambda)) / rad)
+	dec = math.Asin(math.Sin(eps)*math.Sin(lambda)) / rad
+	return ra, dec
+}
+
+// Twilight names how dark the sky is for a given altitude of the Sun's
+// centre in degrees, using the usual limits at 0°, -6°, -12° and -18°.
+func Twilight(sunAlt float64) string {
+	switch {
+	case sunAlt >= 0:
+		return "day"
+	case sunAlt >= -6:
+		return "civil twilight"
+	case sunAlt >= -12:
+		return "nautical twilight"
+	case sunAlt >= -18:
+		return "astronomical twilight"
+	}
+	return "night"
+}

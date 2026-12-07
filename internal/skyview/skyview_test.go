@@ -165,6 +165,13 @@ func TestRenderSnapshot(t *testing.T) {
 		}
 	}
 	s.SetView(v)
+	if env := os.Getenv("SKY_TIME"); env != "" {
+		when, err := time.Parse(time.RFC3339, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.SetTime(when)
+	}
 	img := software.Render(container.NewGridWrap(fyne.NewSize(1000, 700), s), test.Theme())
 	if img.Bounds().Dx() == 0 {
 		t.Fatal("empty render")
@@ -426,4 +433,111 @@ func (s *Sky) altAz(t *testing.T, hr int) [2]float64 {
 	}
 	t.Fatalf("HR %d not in catalogue", hr)
 	return [2]float64{}
+}
+
+func TestSunAndSkyBrightnessThroughTheDay(t *testing.T) {
+	s := newTestSky(t)
+	at := func(h, m int) {
+		s.SetTime(time.Date(2026, 12, 7, h, m, 0, 0, time.UTC))
+	}
+	at(13, 45)
+	if a := s.SunAltitude(); a < 5 || a > 12 {
+		t.Errorf("Sun altitude at 13:45 = %.1f, want 5-12", a)
+	}
+	// The Sun is in the south-west at that hour, and above the horizon.
+	if d := s.sunDir; d[2] <= 0 || d[0] >= 0 || d[1] >= 0 {
+		t.Errorf("Sun direction at 13:45 = %v, want south-west and up", d)
+	}
+	at(21, 0)
+	if a := s.SunAltitude(); a > -18 {
+		t.Errorf("Sun altitude at 21:00 = %.1f, want below -18", a)
+	}
+
+	// Sunset at Hexham is about 15:35; properly dark (Sun below -18°) is
+	// about 18:00. The sky only ever gets darker through the evening.
+	lum := func(c [3]float64) float64 { return c[0] + c[1] + c[2] }
+	prevLum, prevAlt := math.Inf(1), math.Inf(1)
+	var dark time.Time
+	for tm := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC); tm.Hour() < 22; tm = tm.Add(5 * time.Minute) {
+		s.SetTime(tm)
+		l := lum(skyColourAt(s.SunAltitude()))
+		if l > prevLum+1e-9 || s.SunAltitude() > prevAlt {
+			t.Fatalf("sky got brighter at %v", tm)
+		}
+		prevLum, prevAlt = l, s.SunAltitude()
+		if dark.IsZero() && s.SunAltitude() < -18 {
+			dark = tm
+		}
+	}
+	if dark.Hour() != 17 && dark.Hour() != 18 {
+		t.Errorf("properly dark from %v, want about 18:00", dark)
+	}
+}
+
+func TestSkyColourAndStarFade(t *testing.T) {
+	if got := skyColourAt(-40); got != skyColour {
+		t.Errorf("night sky %v, want %v", got, skyColour)
+	}
+	if skyColourAt(30)[2] <= skyColourAt(-40)[2]+100 {
+		t.Error("day sky is not much brighter than night")
+	}
+	// Night-time stars, including the faintest drawn, are untouched.
+	for _, m := range []float64{-1.4, 3, faintLimit} {
+		if f := starFade(m, -40); f != 1 {
+			t.Errorf("mag %v at night fades to %v", m, f)
+		}
+	}
+	// By day nothing shows; at the end of civil twilight only the brightest do.
+	if f := starFade(-1.46, 30); f != 0 {
+		t.Errorf("Sirius in full day fades to %v, want 0", f)
+	}
+	if f := starFade(4, -6); f != 0 {
+		t.Errorf("mag 4 at -6° fades to %v, want 0", f)
+	}
+	if f := starFade(-1, -6); f <= 0 {
+		t.Errorf("mag -1 at -6° fades to %v, want visible", f)
+	}
+	// A faint star disappears before a bright one as the sky brightens.
+	for alt := -18.0; alt < 8; alt += 0.5 {
+		if starFade(5, alt) > starFade(2, alt) {
+			t.Errorf("at %v° a mag 5 star is more visible than mag 2", alt)
+		}
+	}
+}
+
+func TestSunIsDrawnByDayAndNotByNight(t *testing.T) {
+	s := newTestSky(t)
+	s.SetView(View{Az: 225, Alt: 10, FOV: 100})
+	s.SetTime(time.Date(2026, 12, 7, 13, 45, 0, 0, time.UTC))
+	size := fyne.NewSize(1000, 700)
+	day := software.Render(container.NewGridWrap(size, s), test.Theme())
+	p := newProjection(s.view, float64(day.Bounds().Dx()), float64(day.Bounds().Dy()))
+	x, y, ok := p.project(s.sunDir)
+	if !ok {
+		t.Fatal("Sun not in view")
+	}
+	r, g, b, _ := day.At(int(x), int(y)).RGBA()
+	if r>>8 < 0xe0 || g>>8 < 0xe0 || b>>8 < 0x90 {
+		t.Errorf("pixel at the Sun is %02x%02x%02x, want a pale disc", r>>8, g>>8, b>>8)
+	}
+	if r, g, b, _ := day.At(700, 40).RGBA(); b>>8 < 0x60 || (r>>8) > (b>>8) {
+		t.Errorf("daytime sky is %02x%02x%02x, want blue", r>>8, g>>8, b>>8)
+	}
+	s.SetTime(time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC))
+	night := software.Render(container.NewGridWrap(size, s), test.Theme())
+	if r, g, b, _ := night.At(500, 100).RGBA(); r>>8 > 0x40 || g>>8 > 0x40 || b>>8 > 0x60 {
+		t.Errorf("night sky is %02x%02x%02x, want dark", r>>8, g>>8, b>>8)
+	}
+}
+
+func TestSunCaption(t *testing.T) {
+	for alt, want := range map[float64]string{
+		8.46: "Sun 8.5° above the horizon",
+		-3:   "Sun 3.0° below the horizon: civil twilight",
+		-20:  "Sun 20.0° below the horizon: night",
+	} {
+		if got := sunCaption(alt); got != want {
+			t.Errorf("sunCaption(%v) = %q, want %q", alt, got, want)
+		}
+	}
 }
